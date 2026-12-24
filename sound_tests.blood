@@ -168,6 +168,23 @@ test "sound: bank loads all WAVs, plays, closes and removes temp files" {
     }
 }
 
+test "sound: cleanup removes temp WAVs left after closing the window" {
+    provide { std.sys.MemFs, FakeOk } {
+        let bank = Bank.load_in("/", "unit-window-close")
+        assert Bank.is_active(bank)
+        assert root_entries() == EVENT_COUNT
+        // Закрытие окна крестиком не вызывает on/Bank.close: файлы убирает cleanup по тегу процесса.
+        cleanup_files_in("/", "unit-window-close")
+        assert root_entries() == 0u64
+        // Повторная очистка безопасна, банк после неё не падает при play/close.
+        cleanup_files_in("/", "unit-window-close")
+        assert root_entries() == 0u64
+        Bank.play(bank, .Eat)
+        Bank.close(mut bank)
+        assert root_entries() == 0u64
+    }
+}
+
 test "sound: unavailable audio or filesystem degrades to silent without errors" {
     // Создание системного ID не удалось: банк отключён, уже записанный WAV убран.
     provide { std.sys.MemFs, FakeFail } {

@@ -38,6 +38,9 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs } {
     } {
         let initial = bloodsnake.runtime.Runtime.new(seed, 0u64)
         initial.bank = bloodsnake.sound.Bank.load_temp()
-        ui.run("BloodSnake", bloodsnake.view.WINDOW_W, bloodsnake.view.WINDOW_H, move initial, draw, on)
+        let rc = ui.run("BloodSnake", bloodsnake.view.WINDOW_W, bloodsnake.view.WINDOW_H, move initial, draw, on)
+        // Закрытие окна крестиком не вызывает on, поэтому подчищаем WAV после цикла окна.
+        bloodsnake.sound.cleanup_temp()
+        rc
     }
 }

@@ -320,8 +320,32 @@ pub fn Bank.load_in(dir: str, tag: str) -> Bank needs { std.sys.Fs, AudioOut } {
 /// Загружает звуки во временную папку (TMPDIR) под уникальным для процесса именем.
 pub fn Bank.load_temp() -> Bank needs { std.sys.Env, std.sys.Fs, AudioOut } {
     let dir = std.sys.temp_dir()
-    let tag = "bloodsnake-${std.os.current_pid()}"
+    let tag = "${std.os.current_pid()}"
     Bank.load_in(dir, tag)
+}
+
+/// Удаляет WAV-файлы процесса `tag` из `dir`; отсутствующие файлы и ошибки чистки
+/// игнорируются. Нужна для закрытия окна крестиком, когда обработчик on не вызывается.
+pub fn cleanup_files_in(dir: str, tag: str) needs { std.sys.Fs } {
+    let flavor = std.path.host_flavor()
+    for i in 0u64..EVENT_COUNT {
+        let leaf = "bloodsnake-${tag}-${i}.wav"
+        let path = std.path.join_in(flavor, dir, leaf)
+        let _ = try {
+            std.sys.Fs.remove(path)?
+            true
+        } catch {
+            std.sys.IoError { .. } => false
+        }
+    }
+}
+
+/// Удаляет временные WAV текущего процесса (страховка после выхода из ui.run,
+/// включая закрытие окна крестиком; при Esc/QUIT файлы уже удалены Bank.close).
+pub fn cleanup_temp() needs { std.sys.Env, std.sys.Fs } {
+    let dir = std.sys.temp_dir()
+    let tag = "${std.os.current_pid()}"
+    cleanup_files_in(dir, tag)
 }
 
 /// Проигрывает событие, если звук включён; неблокирующий вызов AudioToolbox.
