@@ -71,7 +71,7 @@
   /* ── Шапка / hero ─────────────────────────────────────────── */
   .hero {
     border-bottom: 2px solid var(--cyan-dim);
-    padding: 48px 0 36px;
+    padding: 36px 0 28px;
     background: var(--bg);
   }
   .kicker {
@@ -206,12 +206,14 @@
     color: var(--dim);
     max-width: 72ch;
   }
+  #play { padding-top: 24px; }
+  #play .section-note { margin-bottom: 14px; }
 
   /* ── Игра ─────────────────────────────────────────────────── */
   .play-panel {
     border: 2px solid var(--cyan-dim);
     background: var(--panel);
-    padding: 24px 20px 22px;
+    padding: 16px 16px 18px;
   }
   .game-frame {
     position: relative;
@@ -220,6 +222,7 @@
     margin: 0 auto;
     aspect-ratio: 4 / 3;
     background: #000;
+    overflow: hidden;
     box-shadow: 0 0 0 2px var(--cyan), 0 0 0 6px #000, 0 0 0 8px #1d3f46;
   }
   .game-frame iframe {
@@ -233,7 +236,7 @@
   }
   .game-note {
     max-width: 640px;
-    margin: 18px auto 0;
+    margin: 14px auto 0;
     text-align: center;
   }
   .game-hint {
@@ -420,9 +423,10 @@
   /* ── Адаптивность ─────────────────────────────────────────── */
   @media (max-width: 720px) {
     .wrap { padding: 0 14px; }
-    .hero { padding: 32px 0 28px; }
+    .hero { padding: 28px 0 24px; }
     h1 { text-shadow: 3px 3px 0 #5c1f5c; }
-    .play-panel { padding: 16px 12px 16px; }
+    #play { padding-top: 20px; }
+    .play-panel { padding: 12px 12px 14px; }
     .facts { grid-template-columns: 1fr; }
     .shots { grid-template-columns: 1fr; }
     .shot--main { max-width: none; }
@@ -475,7 +479,7 @@
     </p>
     <div class="play-panel">
       <div class="game-frame">
-        <iframe src="demo/" title="BloodSnake — игра в браузере" width="640" height="480"></iframe>
+        <iframe src="demo/?embed=1" title="BloodSnake — игра в браузере" width="640" height="480"></iframe>
       </div>
       <div class="game-note">
         <p class="game-hint">
@@ -676,7 +680,7 @@
         try { surface.focus({ preventScroll: true }); } catch (err) { surface.focus(); }
       }
     }, true);
-    setStatus('Кликните по полю и нажмите Enter — начнётся игра.');
+    setStatus('Фокус ещё не в игре: кликните внутрь поля.');
   }
 
   frame.addEventListener('load', bind);
