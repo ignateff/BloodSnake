@@ -52,6 +52,36 @@ blood build -o build/bloodsnake      # нативный Mach-O arm64
 
 `blood lint` завершается с кодом 0 и выдаёт только советы (`advice`) из зависимостей в `.blood/pkgs/` (`pkg/ui`, `pkg/audio`, `abi`, `ui.*` и их транзитивных пакетов); предупреждений по коду BloodSnake нет. Файла подавления `blood-lint.json` в репозитории нет.
 
+## Промпт для агента: собрать и запустить
+
+Скопируй этот текст любому агенту (Claude Code, Codex, opencode и т.п.), у которого есть терминал на этой машине и доступ к репозиторию:
+
+```text
+Собери и запусти игру BloodSnake из репозитория https://github.com/ignateff/BloodSnake (ветка main, Blood 0.0.22). Не меняй код игры, не обновляй Blood и зависимости, не заменяй движок.
+
+1. Проверь окружение: `uname -sm` должен показать `Darwin arm64` (macOS Apple Silicon), `xcode-select -p` — установленные Xcode Command Line Tools 16.3+. Если это не macOS arm64 — остановись и сообщи, что сборка здесь невозможна.
+2. Подготовь компилятор:
+   export PATH="$HOME/.blood/bin:$PATH"
+   blood --version   # ожидается: blood 0.0.22
+   Если `blood` не найден или версия не 0.0.22, установи ровно 0.0.22 официальным установщиком:
+   curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
+   sh install.sh --version 0.0.22
+   export PATH="$HOME/.blood/bin:$PATH"
+3. Найди или склонируй репозиторий и перейди в него:
+   git clone https://github.com/ignateff/BloodSnake.git && cd BloodSnake
+   Если репозиторий уже есть локально — перейди в его корень, ветка main, и выполни git pull --ff-only.
+4. Собери игру:
+   export PATH="$HOME/.blood/bin:$PATH"
+   blood pkg lock                      # при пустом кэше нужна сеть: скачает pkg/ui и pkg/audio v0.0.22
+   blood check
+   blood build -o build/bloodsnake     # ожидается: ok: built bloodsnake.main -> build/bloodsnake
+5. Запусти нативное окно в фоне (нужен активный GUI-сеанс macOS):
+   ./build/bloodsnake &
+   Подожди 2–3 секунды и проверь, что процесс жив, а окно с заголовком «BloodSnake» размером 640×480 реально открылось (например, через CGWindowListCopyWindowInfo или screencapture). Если GUI-сеанса нет и окно не открывается — не считай запуск успешным, сообщи об этом как о блокере.
+6. Убедись, что stdout/stderr пусты и процесс не падает. Игру можно оставить открытой для пользователя или закрыть (Esc в меню или закрыть окно) и проверить, что процесс завершился с кодом выхода 0.
+7. Отчитайся на русском: версия Blood, выполненные команды, результаты check/build, факт открытия окна 640×480 и код выхода. Управление: стрелки/WASD — выбор в меню и повороты, Enter — старт/рестарт, Space — пауза/продолжить, Esc — в меню/выход.
+```
+
 ## Управление
 
 | Клавиши | Меню | Игра | Пауза | Game Over / Победа |
