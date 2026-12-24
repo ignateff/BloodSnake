@@ -2,9 +2,17 @@
 
 Классическая «Змейка» на языке [Blood](https://github.com/anomalyco/blood) 0.0.22 для macOS Apple Silicon.
 
-> **Статус: игра готова (тикеты #1–#7).** Нативное окно 640×480 «BloodSnake»: меню START/QUIT, поле 24×16, пауза, Game Over, победа, рекорд сеанса, CRT-полосы и короткие ретро-бипы.
+> **Статус: игра готова (тикеты #1–#7), веб-демо готово (тикеты #14–#17).** Нативное окно 640×480 «BloodSnake»: меню START/QUIT, поле 24×16, пауза, Game Over, победа, рекорд сеанса, CRT-полосы и короткие ретро-бипы.
 
 ![BloodSnake — игровой экран](docs/screenshot-game.png)
+
+## Играть в браузере
+
+**[Играть в браузере → https://ignateff.github.io/BloodSnake/](https://ignateff.github.io/BloodSnake/)**
+
+Демо-страница с описанием проекта и встроенной игрой — без установки, прямо в браузере. Веб-демо работает **без звука** и только с **клавиатуры**: тач-управления нет, на телефоне без физической клавиатуры играть не получится. Нативная версия со звуком — в [GitHub Releases](https://github.com/ignateff/BloodSnake/releases/latest).
+
+Сайт — статика в `docs/` (`docs/index.html` — лендинг, `docs/demo/` — игра), публикуется через GitHub Pages из ветки `main`, папка `/docs`, без Actions workflow. Если ссылка ещё не открывается, публикация Pages ещё не включена.
 
 ## Скачать готовый бинарник
 
@@ -27,6 +35,13 @@ xattr -dr com.apple.quarantine bloodsnake 2>/dev/null || true
 - Рекорд сеанса обновляется на Game Over и победе, переживает рестарт и возврат в меню и теряется только при выходе из приложения.
 - Игровая логика чистая и детерминированная: без UI, системного времени и ГСЧ; выбор клетки для еды передаётся снаружи. Один таймерный цикл через `cmds.after` с токеном поколения/эпохи: пауза останавливает цепочку, продолжение запускает новый тик на полный интервал, старые тики гасятся.
 - Звук — короткие квадратные ретро-бипы, синтезированные через `pkg/audio` и проигрываемые в процессе системным `AudioToolbox` по FFI, без внешних процессов и аудио-движков.
+
+## Веб-версия (WebAssembly)
+
+- Тот же Blood-код (`state.blood`, `rules.blood`, `view.blood`, `runtime.blood`) собран в WebAssembly через штатный `ui.web` из Blood 0.0.22; `sound.blood` в wasm не тянет FFI, звук в вебе отключён.
+- `web/` — веб-пакет: `frame.blood` (тонкие wasm-экспорты `ui.web.Surface`), `package.blood`, `package.lock`, `build.sh`; подробности — в [web/README.md](web/README.md).
+- `docs/demo/` — играбельная страница: `surface.wasm` (0 импортов), `index.html`, свой мини-хост `app.js` поверх штатных JS-модулей `ui.web` (`abi.js`, `trap.js`, `window.js`, `render.js`).
+- `docs/index.html` — лендинг для GitHub Pages со встроенной игрой и описанием проекта; `docs/.nojekyll` отключает Jekyll.
 
 ## Требования
 
@@ -64,6 +79,15 @@ blood build -o build/bloodsnake      # нативный Mach-O arm64
 ```
 
 `blood lint` завершается с кодом 0 и выдаёт только советы (`advice`) из зависимостей в `.blood/pkgs/` (`pkg/ui`, `pkg/audio`, `abi`, `ui.*` и их транзитивных пакетов); предупреждений по коду BloodSnake нет. Файла подавления `blood-lint.json` в репозитории нет.
+
+Веб-сборка и локальный просмотр сайта:
+
+```sh
+./web/build.sh                       # wasm → docs/demo/surface.wasm + штатные JS ui.web
+cd docs && python3 -m http.server    # сайт и игра локально: http://127.0.0.1:8000/
+```
+
+Для `./web/build.sh` нужны Blood 0.0.22 и `wasm-ld` (на macOS — `brew install lld`), см. [web/README.md](web/README.md). Скрипт пересобирает `docs/demo/surface.wasm` и копирует штатные JS-модули `ui.web`; нативная сборка и `main.blood` не затрагиваются.
 
 ## Промпт для агента: собрать и запустить
 
@@ -122,6 +146,7 @@ blood build -o build/bloodsnake      # нативный Mach-O arm64
 - `view.blood` — отрисовка только чтением состояния: CGA-палитра, CRT-полосы, слоистые канвасы в лимитах `pkg/ui` (не более 128 треугольников и 256 штрихов на канвас).
 - `sound.blood` — синтез тонов, WAV-кодирование, `AudioOut` сервис (живой слой на `AudioToolbox` и тихий слой для тестов/деградации), жизненный цикл временных WAV.
 - `main.blood` — точка входа: `ui.run` с `provide { ui.WindowHost }`, выбор seed один раз на границе приложения, клавиатура, проигрывание событий звука, очистка WAV после закрытия окна.
+- `web/` — вторая, браузерная точка входа через `ui.web`: `frame.blood` (wasm-экспорты для `ui.web.Surface<Msg>`), `package.blood`, `package.lock`, `build.sh`; `docs/demo/` — wasm и свой мини-хост `app.js` на штатных JS-модулях `ui.web`; `docs/index.html` — лендинг GitHub Pages (см. `docs/adr/0003-web-demo-ui-web.md`).
 - `*_tests.blood` — unit- и property/fuzz-тесты логики, runtime-сценарии через headless `ui.Scene`/`FakeShell`, раскладка/лимиты канвасов, синтез WAV и деградация звука.
 - `AGENTS.md`, `docs/agents/`, `GLOSSARY.md`, `docs/adr/` — правила агентов, доменный словарь и архитектурные решения; `docs/screenshot-{menu,game,paused,gameover}.png` — актуальные скриншоты окна, `docs/archive/screenshot-ticket3.png` — исторический скриншот тикета 3.
 
@@ -140,6 +165,7 @@ blood build -o build/bloodsnake      # нативный Mach-O arm64
 - CI в репозитории не настроен: проверки локальные. Стандартные GitHub-hosted macOS-раннеры x64, а Blood 0.0.22 для этой сборки требует arm64; фиктивный workflow не добавлялся. Все четыре проверки (`check`, `lint`, `test`, `build`) зелёные локально.
 - Рекорд живёт только в течение сеанса приложения и не сохраняется на диск (по спеке).
 - При аварийном завершении процесса (`SIGKILL`) временные WAV в `TMPDIR` могут остаться; штатное закрытие окна, Esc и QUIT их удаляет.
+- Веб-демо: без звука, только клавиатура (без тач-кнопок); собрано и проверено локально в Chromium (десктоп и мобильный вьюпорт, подпуть `/BloodSnake/`). Сайт — статика `docs/`, публикуется через GitHub Pages из `main` / `/docs`, без Actions workflow; на момент подготовки PR Pages ещё не был включён и включается после мержа.
 
 ## Скриншоты
 
@@ -157,4 +183,6 @@ blood build -o build/bloodsnake      # нативный Mach-O arm64
 - `AGENTS.md` — правила работы агентов и подключённые скилы
 - `docs/agents/` — issue tracker, triage-метки, доменные документы
 - `GLOSSARY.md` — доменные термины игры
-- `docs/adr/` — архитектурные решения
+- `docs/adr/` — архитектурные решения, в том числе `0003-web-demo-ui-web.md` о веб-демо через `ui.web`
+- `web/README.md` — веб-сборка (`./web/build.sh`), требования и проверка wasm
+- `docs/research/web-demo.md` — исследование `ui.web`, прототип и план публикации на GitHub Pages
