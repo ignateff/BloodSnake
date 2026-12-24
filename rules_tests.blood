@@ -44,6 +44,64 @@ priv fn expect_no_buffer(s: bloodsnake.state.GameState) {
     }
 }
 
+/// Тест-хелпер: есть ли клетка `p` среди сегментов змейки.
+priv fn snake_contains(s: bloodsnake.state.GameState, p: bloodsnake.state.Pos) -> bool {
+    for seg in s.snake {
+        if seg == p {
+            return true
+        }
+    }
+    false
+}
+
+/// Тест-хелпер: инвариант змейки — сегменты непусты, внутри поля и не повторяются.
+priv fn snake_valid(s: bloodsnake.state.GameState) -> bool {
+    if s.snake.len() == 0u64 || s.snake.len() > bloodsnake.state.FIELD_CELLS {
+        return false
+    }
+    let used: Vec<bool> = Vec.filled(bloodsnake.state.FIELD_CELLS, false)
+    for seg in s.snake {
+        if !seg.in_bounds() {
+            return false
+        }
+        let idx = seg.index()
+        if used.get_cloned(idx) ?? true {
+            return false
+        }
+        used.set(idx, true) ?? ()
+    }
+    true
+}
+
+/// Тест-хелпер: все инварианты живого состояния (уникальность/границы змейки,
+/// еда не на теле, согласованность счёта, длины, съеденного и уровня).
+priv fn invariants_hold(s: bloodsnake.state.GameState) -> bool {
+    if !snake_valid(s) {
+        return false
+    }
+    if s.level != bloodsnake.state.level_for_eaten(s.eaten) {
+        return false
+    }
+    if s.score != s.eaten * bloodsnake.state.FOOD_SCORE {
+        return false
+    }
+    if s.snake.len() != s.eaten + bloodsnake.state.INITIAL_LENGTH {
+        return false
+    }
+    match s.food {
+        .Some(f) => {
+            if !f.in_bounds() {
+                return false
+            }
+            if snake_contains(s, f) {
+                return false
+            }
+        }
+        .None => {}
+    }
+    true
+}
+
 /// Все клетки поля, кроме `free`, в порядке слева направо, сверху вниз.
 priv fn nearly_full_snake(free: bloodsnake.state.Pos) -> Vec<bloodsnake.state.Pos> {
     let snake: Vec<bloodsnake.state.Pos> = Vec.with_capacity(383u64)
@@ -355,9 +413,9 @@ test "unit: pause and resume leave game data unchanged" {
     assert s.direction == .Up
     assert seg(s, 0u64) == p(13u64, 7u64)
 
-    toggle_pause(mut s)
+    pause(mut s)
     assert s.phase == .Paused
-    toggle_pause(mut s)
+    resume(mut s)
     assert s.phase == .Playing
 }
 

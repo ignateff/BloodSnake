@@ -67,6 +67,25 @@ priv fn root_entries() -> u64 needs { std.sys.Fs } {
     entries.len()
 }
 
+priv fn duration_ms(e: Event) -> u32 {
+    let total = 0u32
+    for t in tones_for(e) {
+        total += t.duration_ms
+    }
+    total
+}
+
+priv fn loaded_ids(bank: Bank) -> u64 {
+    let n = 0u64
+    for i in 0u64..EVENT_COUNT {
+        let id = bank.ids.get_cloned(i) ?? 0u32
+        if id != 0u32 {
+            n += 1u64
+        }
+    }
+    n
+}
+
 test "sound: events cover all tones and tick_events has no duplicates" {
     let all = all_events()
     assert all.len() == EVENT_COUNT
@@ -149,18 +168,18 @@ test "sound: synthesized WAVs are mono 16-bit 48 kHz with expected duration" {
 test "sound: bank loads all WAVs, plays, closes and removes temp files" {
     provide { std.sys.MemFs, FakeOk } {
         let bank = Bank.load_in("/", "unit-ok")
-        assert Bank.is_active(bank)
-        assert Bank.loaded(bank) == EVENT_COUNT
-        assert Bank.file_count(bank) == EVENT_COUNT
+        assert bank.active
+        assert loaded_ids(bank) == EVENT_COUNT
+        assert bank.files.len() == EVENT_COUNT
         assert root_entries() == EVENT_COUNT
         // Проигрывание всех событий не падает и не меняет банк.
         for i in 0u64..EVENT_COUNT {
             Bank.play(bank, event_at(i))
         }
         Bank.close(mut bank)
-        assert !Bank.is_active(bank)
-        assert Bank.loaded(bank) == 0u64
-        assert Bank.file_count(bank) == 0u64
+        assert !bank.active
+        assert loaded_ids(bank) == 0u64
+        assert bank.files.len() == 0u64
         assert root_entries() == 0u64
         // Повторное проигрывание после закрытия — тишина без ошибок.
         Bank.play(bank, .Eat)
@@ -171,7 +190,7 @@ test "sound: bank loads all WAVs, plays, closes and removes temp files" {
 test "sound: cleanup removes temp WAVs left after closing the window" {
     provide { std.sys.MemFs, FakeOk } {
         let bank = Bank.load_in("/", "unit-window-close")
-        assert Bank.is_active(bank)
+        assert bank.active
         assert root_entries() == EVENT_COUNT
         // Закрытие окна крестиком не вызывает on/Bank.close: файлы убирает cleanup по тегу процесса.
         cleanup_files_in("/", "unit-window-close")
@@ -189,9 +208,9 @@ test "sound: unavailable audio or filesystem degrades to silent without errors" 
     // Создание системного ID не удалось: банк отключён, уже записанный WAV убран.
     provide { std.sys.MemFs, FakeFail } {
         let bank = Bank.load_in("/", "unit-fail")
-        assert !Bank.is_active(bank)
-        assert Bank.loaded(bank) == 0u64
-        assert Bank.file_count(bank) == 0u64
+        assert !bank.active
+        assert loaded_ids(bank) == 0u64
+        assert bank.files.len() == 0u64
         assert root_entries() == 0u64
         for i in 0u64..EVENT_COUNT {
             Bank.play(bank, event_at(i))
@@ -202,8 +221,8 @@ test "sound: unavailable audio or filesystem degrades to silent without errors" 
     // Тихий банк (например, до инициализации main): play и close безопасны.
     provide { std.sys.MemFs, FakeOk } {
         let silent = Bank.silent()
-        assert !Bank.is_active(silent)
-        assert Bank.loaded(silent) == 0u64
+        assert !silent.active
+        assert loaded_ids(silent) == 0u64
         for i in 0u64..EVENT_COUNT {
             Bank.play(silent, event_at(i))
         }

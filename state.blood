@@ -98,7 +98,7 @@ pub struct GameState {
     pub direction: Direction = .Right
     /// Буфер поворота: применяется на ближайшем тике и сбрасывается на нём.
     pub turn_buffer: Option<Direction> = .None
-    /// Еда на поле; None в меню и после победы.
+    /// Еда на поле; None после победы; в меню остаётся Some, но View её скрывает.
     pub food: Option<Pos> = .None
     /// Очки текущей игры.
     pub score: u64 = 0

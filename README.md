@@ -42,7 +42,7 @@ blood --version
 export PATH="$HOME/.blood/bin:$PATH"
 blood pkg lock                       # восстановить зависимости по package.lock
 blood check                          # статическая проверка
-blood lint                           # линтер: только советы из зависимостей pkg/ui и pkg/audio
+blood lint                           # линтер: 102 совета только из зависимостей (pkg/ui, pkg/audio, abi, ui.*)
 blood test                           # 39 тестов, включая 3 property/fuzz-теста
 BLOOD_NO_VERDICT_CACHE=1 blood test  # прогнать все 39 тестов без кэша вердиктов
 blood test --fuzz 50                 # fuzz 3 property-тестов по 50 cases
@@ -50,7 +50,7 @@ blood build -o build/bloodsnake      # нативный Mach-O arm64
 ./build/bloodsnake                   # запуск окна 640×480 «BloodSnake»
 ```
 
-`blood lint` завершается с кодом 0 и выдаёт только советы (`advice`) из зависимостей в `.blood/pkgs/` (`pkg/ui`, `pkg/audio` и их транзитивных пакетов); предупреждений по коду BloodSnake нет.
+`blood lint` завершается с кодом 0 и выдаёт только советы (`advice`) из зависимостей в `.blood/pkgs/` (`pkg/ui`, `pkg/audio`, `abi`, `ui.*` и их транзитивных пакетов); предупреждений по коду BloodSnake нет. Файла подавления `blood-lint.json` в репозитории нет.
 
 ## Управление
 
@@ -80,13 +80,13 @@ blood build -o build/bloodsnake      # нативный Mach-O arm64
 - `sound.blood` — синтез тонов, WAV-кодирование, `AudioOut` сервис (живой слой на `AudioToolbox` и тихий слой для тестов/деградации), жизненный цикл временных WAV.
 - `main.blood` — точка входа: `ui.run` с `provide { ui.WindowHost }`, выбор seed один раз на границе приложения, клавиатура, проигрывание событий звука, очистка WAV после закрытия окна.
 - `*_tests.blood` — unit- и property/fuzz-тесты логики, runtime-сценарии через headless `ui.Scene`/`FakeShell`, раскладка/лимиты канвасов, синтез WAV и деградация звука.
-- `AGENTS.md`, `docs/agents/`, `GLOSSARY.md`, `docs/adr/` — правила агентов, доменный словарь и архитектурные решения; `docs/*.png` — актуальные скриншоты окна.
+- `AGENTS.md`, `docs/agents/`, `GLOSSARY.md`, `docs/adr/` — правила агентов, доменный словарь и архитектурные решения; `docs/screenshot-{menu,game,paused,gameover}.png` — актуальные скриншоты окна, `docs/archive/screenshot-ticket3.png` — исторический скриншот тикета 3.
 
 ## Проверка (тикет 7)
 
 - `blood check` — `ok: check` (код 0).
 - `blood test` / `BLOOD_NO_VERDICT_CACHE=1 blood test` — 39 тестов найдено, 39 выполнено, 39 прошло, 0 упало, 0 пропущено; в том числе 3 property/fuzz-теста (`blood test --fuzz 50` — 3/3 property-теста прошли по 50 cases).
-- `blood lint` — код 0; 102 совета `advice`, все из зависимостей `.blood/pkgs/` (`pkg/ui`, `pkg/audio`, `abi`, `ui.*`), по коду BloodSnake замечаний нет.
+- `blood lint` — код 0; 102 совета `advice`, все из зависимостей `.blood/pkgs/` (`pkg/ui`, `pkg/audio`, `abi`, `ui.*`), по коду BloodSnake замечаний нет; подавление `blood-lint.json` отсутствует.
 - `blood build -o build/bloodsnake` — `ok: built bloodsnake.main -> build/bloodsnake`; `file` — `Mach-O 64-bit executable arm64`.
 - Реальный запуск `./build/bloodsnake`: процесс жив, окно `bloodsnake` с заголовком `BloodSnake` размером 640×480 найдено через `CGWindowListCopyWindowInfo`, в `TMPDIR` созданы 8 WAV, stdout и stderr пусты; завершение через `NSRunningApplication.terminate()` дало код выхода 0 и удалило все 8 WAV. Сценарии ввода (старт, еда, столкновение, пауза, рестарт, победа, Esc/QUIT) проверены headless-тестами `ui.Scene`/`FakeShell`: синтетический ввод клавиш в реальное окно в среде сборки недоступен без разрешения Accessibility.
 
@@ -106,6 +106,8 @@ blood build -o build/bloodsnake      # нативный Mach-O arm64
 - [Меню START/QUIT](docs/screenshot-menu.png)
 - [Пауза](docs/screenshot-paused.png)
 - [Game Over](docs/screenshot-gameover.png)
+
+Исторический скриншот тикета 3 (752×592, старое окно без меню и оверлеев) перенесён в [docs/archive/screenshot-ticket3.png](docs/archive/screenshot-ticket3.png) и не является актуальным.
 
 ## Документация
 

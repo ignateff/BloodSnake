@@ -136,7 +136,7 @@ pub fn paint_snake_band(mut c: ui.canvas.Ctx, s: bloodsnake.state.GameState, ban
         if seg.y < row0 || seg.y >= row1 {
             continue
         }
-        if seg.x >= bloodsnake.state.FIELD_WIDTH || seg.y >= bloodsnake.state.FIELD_HEIGHT {
+        if !seg.in_bounds() {
             continue
         }
         if drawn >= SNAKE_BAND_CELLS {
@@ -158,7 +158,7 @@ pub fn paint_snake_band(mut c: ui.canvas.Ctx, s: bloodsnake.state.GameState, ban
 pub fn paint_food(mut c: ui.canvas.Ctx, food: Option<bloodsnake.state.Pos>) {
     match food {
         .Some(f) => {
-            if f.x >= bloodsnake.state.FIELD_WIDTH || f.y >= bloodsnake.state.FIELD_HEIGHT {
+            if !f.in_bounds() {
                 return
             }
             let px = f.x.to_f32() * CELL_PX

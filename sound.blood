@@ -150,15 +150,6 @@ priv fn tone(freq_hz: u32, duration_ms: u32) -> Tone {
     Tone { freq_hz, duration_ms }
 }
 
-/// Суммарная длительность всех тонов события, мс.
-pub fn duration_ms(e: Event) -> u32 {
-    let total = 0u32
-    for t in tones_for(e) {
-        total += t.duration_ms
-    }
-    total
-}
-
 /// Число сэмплов (кадров) в WAV события при SAMPLE_RATE.
 pub fn frames_for(e: Event) -> u64 {
     let total = 0u64
@@ -254,27 +245,6 @@ pub struct Bank {
 /// Отключённый банк: все события молчат без обращений к системе.
 pub fn Bank.silent() -> Bank {
     Bank { ids: Vec.filled(EVENT_COUNT, 0u32), files: Vec.new(), active: false }
-}
-
-/// Работает ли звук (все WAV записаны, все ID созданы).
-pub fn Bank.is_active(bank: Bank) -> bool {
-    bank.active
-}
-
-/// Сколько ID реально загружено.
-pub fn Bank.loaded(bank: Bank) -> u64 {
-    let n = 0u64
-    for id in bank.ids {
-        if id != 0u32 {
-            n += 1u64
-        }
-    }
-    n
-}
-
-/// Сколько WAV-файлов банк записал (для очистки при закрытии).
-pub fn Bank.file_count(bank: Bank) -> u64 {
-    bank.files.len()
 }
 
 /// Загружает все звуки в `dir` с префиксом `tag`: синтез, запись WAV, создание ID.
