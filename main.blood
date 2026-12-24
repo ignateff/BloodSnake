@@ -1,155 +1,29 @@
 namespace bloodsnake
 
-/// Сообщения приложения: нажатия клавиш и тик таймера с токеном поколения.
+/// Сообщения окна тикета 3: пока только выход по Esc.
 @derive(Copy, Eq)
 enum Msg {
-    Up
-    Down
-    Left
-    Right
-    W
-    A
-    S
-    D
-    Enter
-    Space
     Quit
-    Tick { gen: u64 }
 }
 
-/// Последняя распознанная клавиша.
-@derive(Copy, Eq)
-enum LastKey {
-    None
-    Up
-    Down
-    Left
-    Right
-    W
-    A
-    S
-    D
-    Enter
-    Space
+/// Статическая сцена: View читает реальное состояние игры и не меняет его.
+fn draw(s: bloodsnake.state.GameState, mut v: ui.View<Msg>) {
+    bloodsnake.view.draw(s, mut v, .Some(.Quit))
 }
 
-/// Состояние smoke-окна: счётчик тиков, последняя клавиша и поколение цепочки таймера.
-@derive(Copy)
-struct State {
-    ticks: u64 = 0
-    last: LastKey = .None
-    gen: u64 = 0
-    armed: bool = false
-}
-
-/// Период перевзвода таймера.
-const TICK: std.time.Duration = std.time.Duration { ns: 250_000_000i64 }
-
-fn key_name(k: LastKey) -> str {
-    match k {
-        .None => "—"
-        .Up => "↑ Up"
-        .Down => "↓ Down"
-        .Left => "← Left"
-        .Right => "→ Right"
-        .W => "W"
-        .A => "A"
-        .S => "S"
-        .D => "D"
-        .Enter => "Enter"
-        .Space => "Space"
-    }
-}
-
-/// true, если тик принадлежит текущему поколению цепочки таймера.
-fn tick_is_current(s: State, gen: u64) -> bool {
-    gen == s.gen
-}
-
-/// Запускает единственную цепочку таймера, если она ещё не запущена.
-fn arm_timer(mut s: State, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
-    if !s.armed {
-        s.armed = true
-        s.gen += 1u64
-        cmds.after(TICK, .Tick { gen: s.gen })
-    }
-    move cmds
-}
-
-/// Запоминает нажатую клавишу; первое нажатие запускает цепочку тиков.
-fn press(mut s: State, key: LastKey, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
-    s.last = key
-    arm_timer(mut s, move cmds)
-}
-
-fn draw(s: State, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
-    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(20.0) })
-    let title = v.style(ui.Style {
-        font: ui.Font.sized(20.0, ui.FACE_SEMIBOLD), color: .Some(t.text),
-    })
-    let body = v.style(ui.Style {
-        font: ui.Font.aligned(14.0, ui.FACE_MONO, .Left), color: .Some(t.muted),
-    })
-    let hint = v.style(ui.Style {
-        font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted),
-    })
-    let accent = v.style(ui.Style {
-        bg: .Some(t.accent), radius: 4.0,
-    })
-    let dim = v.style(ui.Style {
-        bg: .Some(t.surface), radius: 4.0,
-    })
-    let blink = if s.ticks % 2u64 == 0u64 { accent } else { dim }
-    v.col("root", ui.Box { h: .Fill, gap: 12.0, style: root }) { mut v =>
-        v.key(ui.KeyIn.Up, ui.Mods {}, .Up)
-        v.key(ui.KeyIn.Down, ui.Mods {}, .Down)
-        v.key(ui.KeyIn.Left, ui.Mods {}, .Left)
-        v.key(ui.KeyIn.Right, ui.Mods {}, .Right)
-        v.key(ui.KeyIn.Char { ch: 'w' }, ui.Mods {}, .W)
-        v.key(ui.KeyIn.Char { ch: 'a' }, ui.Mods {}, .A)
-        v.key(ui.KeyIn.Char { ch: 's' }, ui.Mods {}, .S)
-        v.key(ui.KeyIn.Char { ch: 'd' }, ui.Mods {}, .D)
-        v.key(ui.KeyIn.Enter, ui.Mods {}, .Enter)
-        v.key(ui.KeyIn.Space, ui.Mods {}, .Space)
-        v.key(ui.KeyIn.Escape, ui.Mods {}, .Quit)
-        v.text("title", "BloodSnake", title)
-        v.text("subtitle", "Каркас Blood 0.0.22 · smoke-окно тикета 1", hint)
-        v.text("last", "Последняя клавиша: ${key_name(s.last)}", body)
-        v.text("ticks", "Тиков таймера: ${s.ticks}${if s.armed { "" } else { " (нажмите клавишу, чтобы запустить таймер)" }}", body)
-        v.rect("blink", ui.Box { w: .Fixed(240.0), h: .Fixed(14.0), style: blink })
-        v.text("hint", "Стрелки / WASD, Enter, Space — отклик · Esc или закрытие окна — выход", hint)
-    }
-}
-
-fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+fn on(mut _s: bloodsnake.state.GameState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     match msg {
-        .Tick { gen } => {
-            if tick_is_current(s, gen) {
-                s.ticks += 1u64
-                cmds.after(TICK, .Tick { gen })
-            }
-            move cmds
-        }
         .Quit => {
             cmds.quit()
             move cmds
         }
-        .Up => press(mut s, .Up, move cmds)
-        .Down => press(mut s, .Down, move cmds)
-        .Left => press(mut s, .Left, move cmds)
-        .Right => press(mut s, .Right, move cmds)
-        .W => press(mut s, .W, move cmds)
-        .A => press(mut s, .A, move cmds)
-        .S => press(mut s, .S, move cmds)
-        .D => press(mut s, .D, move cmds)
-        .Enter => press(mut s, .Enter, move cmds)
-        .Space => press(mut s, .Space, move cmds)
     }
 }
 
 pub fn main() -> u8 {
+    // Начальное состояние из модели: змейка длины 3 в центре, еда, SCORE 0, HIGH SCORE 0, LEVEL 1.
+    let initial = bloodsnake.rules.initial(0u64, 0u64)
     provide { ui.WindowHost } {
-        ui.run("BloodSnake", 640.0, 480.0, State {}, draw, on)
+        ui.run("BloodSnake", bloodsnake.view.WINDOW_W, bloodsnake.view.WINDOW_H, move initial, draw, on)
     }
 }

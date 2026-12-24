@@ -1,0 +1,216 @@
+/// View BloodSnake: рисует текущее состояние игры, только читая его.
+/// Поле 24×16 клеток (клетка 24 px) и верхняя панель в CGA-палитре.
+/// Отрисовка разбита на слои-канвасы, чтобы уложиться в лимиты pkg/ui:
+/// фон/сетка/стены — один канвас, змейка — 8 полос по 2 ряда (не более 48 клеток
+/// и 100 треугольников на канвас), еда — отдельный канвас.
+namespace bloodsnake.view
+
+/// Размер окна в точках.
+pub const WINDOW_W: f32 = 640.0
+pub const WINDOW_H: f32 = 480.0
+/// Высота верхней панели.
+pub const PANEL_H: f32 = 64.0
+/// Размер поля: 24 клетки по 24 px и 16 клеток по 24 px.
+pub const FIELD_W: f32 = 576.0
+pub const FIELD_H: f32 = 384.0
+/// Размер одной клетки поля.
+pub const CELL_PX: f32 = 24.0
+/// Боковые отступы поля и отступ снизу.
+pub const BOARD_PAD_X: f32 = 32.0
+pub const BOARD_PAD_BOTTOM: f32 = 32.0
+/// Полоса змейки: 2 ряда поля по 24 клетки.
+pub const SNAKE_BAND_ROWS: u64 = 2
+pub const SNAKE_BANDS: u64 = 8
+pub const SNAKE_BAND_CELLS: u64 = 48
+/// Толщина стен по краям поля.
+pub const WALL_PX: f32 = 2.0
+
+/// CGA-палитра BloodSnake: ровно четыре цвета.
+pub fn cga_black() -> ui.Color { ui.Color.srgb(0u8, 0u8, 0u8, 1.0) }
+pub fn cga_cyan() -> ui.Color { ui.Color.srgb(85u8, 255u8, 255u8, 1.0) }
+pub fn cga_magenta() -> ui.Color { ui.Color.srgb(255u8, 85u8, 255u8, 1.0) }
+pub fn cga_white() -> ui.Color { ui.Color.srgb(255u8, 255u8, 255u8, 1.0) }
+
+/// Заливает прямоугольник двумя треугольниками в одном цвете.
+fn fill_rect(mut c: ui.canvas.Ctx, x: f32, y: f32, w: f32, h: f32, ink: ui.Color) {
+    let x0 = x
+    let y0 = y
+    let x1 = x + w
+    let y1 = y + h
+    c.tri_solid(ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(x1, y0), ui.canvas.Pt.new(x1, y1), ink, 0u32)
+    c.tri_solid(ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(x1, y1), ui.canvas.Pt.new(x0, y1), ink, 0u32)
+}
+
+/// Фон поля, сетка клеток (1 px, пурпурный) и стены по периметру (голубой).
+/// Треугольников: 2 (фон) + 8 (стены) = 10; штрихов: 23 + 15 = 38.
+pub fn paint_field_base(mut c: ui.canvas.Ctx) {
+    fill_rect(mut c, 0.0, 0.0, FIELD_W, FIELD_H, cga_black())
+    let grid = ui.canvas.StrokeStyle.plain(cga_magenta())
+    for i in 1u64..bloodsnake.state.FIELD_WIDTH {
+        let x = i.to_f32() * CELL_PX
+        c.line(ui.canvas.Pt.new(x, 0.0), ui.canvas.Pt.new(x, FIELD_H), grid)
+    }
+    for j in 1u64..bloodsnake.state.FIELD_HEIGHT {
+        let y = j.to_f32() * CELL_PX
+        c.line(ui.canvas.Pt.new(0.0, y), ui.canvas.Pt.new(FIELD_W, y), grid)
+    }
+    let wall = cga_cyan()
+    fill_rect(mut c, 0.0, 0.0, FIELD_W, WALL_PX, wall)
+    fill_rect(mut c, 0.0, FIELD_H - WALL_PX, FIELD_W, WALL_PX, wall)
+    fill_rect(mut c, 0.0, 0.0, WALL_PX, FIELD_H, wall)
+    fill_rect(mut c, FIELD_W - WALL_PX, 0.0, WALL_PX, FIELD_H, wall)
+}
+
+/// Глаза головы: два чёрных квадрата 4×4 у ведущего края головы.
+fn paint_eyes(mut c: ui.canvas.Ctx, head: bloodsnake.state.Pos, dir: bloodsnake.state.Direction) {
+    let px = head.x.to_f32() * CELL_PX
+    let py = head.y.to_f32() * CELL_PX
+    let eye = cga_black()
+    match dir {
+        .Right => {
+            fill_rect(mut c, px + 15.0, py + 5.0, 4.0, 4.0, eye)
+            fill_rect(mut c, px + 15.0, py + 15.0, 4.0, 4.0, eye)
+        }
+        .Left => {
+            fill_rect(mut c, px + 5.0, py + 5.0, 4.0, 4.0, eye)
+            fill_rect(mut c, px + 5.0, py + 15.0, 4.0, 4.0, eye)
+        }
+        .Up => {
+            fill_rect(mut c, px + 5.0, py + 5.0, 4.0, 4.0, eye)
+            fill_rect(mut c, px + 15.0, py + 5.0, 4.0, 4.0, eye)
+        }
+        .Down => {
+            fill_rect(mut c, px + 5.0, py + 15.0, 4.0, 4.0, eye)
+            fill_rect(mut c, px + 15.0, py + 15.0, 4.0, 4.0, eye)
+        }
+    }
+}
+
+/// Собирает направление головы из состояния змейки: от второго сегмента к первому.
+fn snake_head_dir(s: bloodsnake.state.GameState) -> bloodsnake.state.Direction {
+    let head = match s.snake.get_cloned(0u64) {
+        .Some(h) => h,
+        .None => return .Right,
+    }
+    let neck = match s.snake.get_cloned(1u64) {
+        .Some(n) => n,
+        .None => return .Right,
+    }
+    if head.x > neck.x { .Right }
+    else if head.x < neck.x { .Left }
+    else if head.y > neck.y { .Down }
+    else if head.y < neck.y { .Up }
+    else { s.direction }
+}
+
+/// Хвост и тело змейки в полосе `band` (2 ряда по 24 клетки): голова — белая
+/// с глазами, тело — голубые клетки с зазором. Не более 48 клеток полосы,
+/// то есть не более 48×2 + 4 = 100 треугольников и 0 штрихов.
+pub fn paint_snake_band(mut c: ui.canvas.Ctx, s: bloodsnake.state.GameState, band: u64) {
+    let row0 = band * SNAKE_BAND_ROWS
+    let row1 = row0 + SNAKE_BAND_ROWS
+    let dir = snake_head_dir(s)
+    let drawn = 0u64
+    let index = 0u64
+    for seg in s.snake {
+        let is_head = index == 0u64
+        index += 1u64
+        if seg.y < row0 || seg.y >= row1 {
+            continue
+        }
+        if seg.x >= bloodsnake.state.FIELD_WIDTH || seg.y >= bloodsnake.state.FIELD_HEIGHT {
+            continue
+        }
+        if drawn >= SNAKE_BAND_CELLS {
+            continue
+        }
+        drawn += 1u64
+        let px = seg.x.to_f32() * CELL_PX
+        let py = seg.y.to_f32() * CELL_PX
+        if is_head {
+            fill_rect(mut c, px + 2.0, py + 2.0, 20.0, 20.0, cga_white())
+            paint_eyes(mut c, seg, dir)
+        } else {
+            fill_rect(mut c, px + 4.0, py + 4.0, 16.0, 16.0, cga_cyan())
+        }
+    }
+}
+
+/// Еда: пурпурный квадрат 16×16 и белая сердцевина 6×6. 4 треугольника.
+pub fn paint_food(mut c: ui.canvas.Ctx, food: Option<bloodsnake.state.Pos>) {
+    match food {
+        .Some(f) => {
+            if f.x >= bloodsnake.state.FIELD_WIDTH || f.y >= bloodsnake.state.FIELD_HEIGHT {
+                return
+            }
+            let px = f.x.to_f32() * CELL_PX
+            let py = f.y.to_f32() * CELL_PX
+            fill_rect(mut c, px + 4.0, py + 4.0, 16.0, 16.0, cga_magenta())
+            fill_rect(mut c, px + 9.0, py + 9.0, 6.0, 6.0, cga_white())
+        }
+        .None => {}
+    }
+}
+
+/// Рисует статическую сцену состояния `s` в окне 640×480, не изменяя `s`.
+/// `escape` — сообщение, привязанное к Esc (окно закроется по Esc).
+pub fn draw<Msg>(s: bloodsnake.state.GameState, mut v: ui.View<Msg>, move escape: Option<Msg>) {
+    match escape {
+        .Some(msg) => v.key(ui.KeyIn.Escape, ui.Mods {}, move msg),
+        .None => {}
+    }
+    let black = cga_black()
+    let root_st = v.style(ui.Style { bg: .Some(black) })
+    let panel_st = v.style(ui.Style {
+        bg: .Some(black)
+        pad: ui.Insets { left: BOARD_PAD_X, right: BOARD_PAD_X, top: 0.0, bottom: 0.0 }
+    })
+    let board_st = v.style(ui.Style {
+        bg: .Some(black)
+        pad: ui.Insets { left: BOARD_PAD_X, right: BOARD_PAD_X, top: 0.0, bottom: BOARD_PAD_BOTTOM }
+    })
+    let title_st = v.style(ui.Style {
+        font: ui.Font.sized(24.0, ui.FACE_MONO)
+        color: .Some(cga_cyan())
+    })
+    let label_st = v.style(ui.Style {
+        font: ui.Font.sized(13.0, ui.FACE_MONO)
+        color: .Some(cga_magenta())
+    })
+    let value_st = v.style(ui.Style {
+        font: ui.Font.sized(18.0, ui.FACE_MONO)
+        color: .Some(cga_white())
+    })
+    let stat_box = ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }
+    let size = ui.Size { w: FIELD_W, h: FIELD_H }
+    v.col("root", ui.Box { w: .Fill, h: .Fill, style: root_st }) { mut v =>
+        v.row("panel", ui.Box {
+            w: .Fill, h: .Fixed { pt: PANEL_H }, align: .Center, gap: 24.0, style: panel_st,
+        }) { mut v =>
+            v.text("title", "BLOODSNAKE", title_st)
+            v.spacer("panel-gap", .Fill, .Fixed { pt: 1.0 })
+            v.row("stat-score", stat_box) { mut v =>
+                v.text("score-label", "SCORE", label_st)
+                v.text("score-value", "${s.score}", value_st)
+            }
+            v.row("stat-high", stat_box) { mut v =>
+                v.text("high-label", "HIGH SCORE", label_st)
+                v.text("high-value", "${s.high_score}", value_st)
+            }
+            v.row("stat-level", stat_box) { mut v =>
+                v.text("level-label", "LEVEL", label_st)
+                v.text("level-value", "${s.level}", value_st)
+            }
+        }
+        v.row("board", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: board_st }) { mut v =>
+            v.stack("field", ui.Box { w: .Fixed { pt: FIELD_W }, h: .Fixed { pt: FIELD_H } }) { mut v =>
+                v.canvas("field-base", size, |mut c, _| paint_field_base(mut c))
+                for band in 0u64..SNAKE_BANDS {
+                    let key = "snake-band-${band}"
+                    v.canvas(key, size, |mut c, _| paint_snake_band(mut c, s, band))
+                }
+                v.canvas("food", size, |mut c, _| paint_food(mut c, s.food))
+            }
+        }
+    }
+}

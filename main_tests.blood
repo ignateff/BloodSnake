@@ -1,38 +1,164 @@
+/// Тесты View тикета 3: палитра, раскладка 640×480, чтение без мутации,
+/// лимиты канвасов на полной змейке из 384 клеток и выход по Esc.
 namespace bloodsnake
 
-test "key names map to labels" {
-    std.test.assert_eq("none", key_name(.None), "—")
-    std.test.assert_eq("up", key_name(.Up), "↑ Up")
-    std.test.assert_eq("space", key_name(.Space), "Space")
+struct Snapshot {
+    snake: Vec<bloodsnake.state.Pos>
+    direction: bloodsnake.state.Direction
+    turn_buffer: Option<bloodsnake.state.Direction>
+    food: Option<bloodsnake.state.Pos>
+    score: u64
+    eaten: u64
+    level: u64
+    high_score: u64
+    phase: bloodsnake.state.Phase
 }
 
-test "stale tick generation is ignored" {
-    let s = State { gen: 3u64, armed: true }
-    assert tick_is_current(s, 3u64)
-    assert !tick_is_current(s, 2u64)
+priv fn snapshot(s: bloodsnake.state.GameState) -> Snapshot {
+    Snapshot {
+        snake: s.snake.clone()
+        direction: s.direction
+        turn_buffer: s.turn_buffer
+        food: s.food
+        score: s.score
+        eaten: s.eaten
+        level: s.level
+        high_score: s.high_score
+        phase: s.phase
+    }
 }
 
-test "key arms timer and ticks re-arm it" {
-    let s = State {}
-    let w = ui.Scene.open<Msg>(64, 640.0, 480.0)
+priv fn same_snapshot(a: Snapshot, b: Snapshot) -> bool {
+    if a.direction != b.direction || a.turn_buffer != b.turn_buffer || a.food != b.food {
+        return false
+    }
+    if a.score != b.score || a.eaten != b.eaten || a.level != b.level {
+        return false
+    }
+    if a.high_score != b.high_score || a.phase != b.phase || a.snake.len() != b.snake.len() {
+        return false
+    }
+    for i in 0..a.snake.len() {
+        if a.snake[i] != b.snake[i] {
+            return false
+        }
+    }
+    true
+}
+
+priv fn no_canvas_overflow(w: ui.Scene<Msg>) -> bool {
+    for f in ui.lint_layout(w, ui.LayoutLintConfig {}) {
+        match f.rule {
+            .CanvasOverflow => return false
+            _ => {}
+        }
+    }
+    true
+}
+
+/// Полная змейка из 384 клеток: все клетки поля по строкам, голова в (0, 0).
+priv fn full_snake_state() -> bloodsnake.state.GameState {
+    let s = bloodsnake.rules.initial(0u64, 0u64)
+    let snake: Vec<bloodsnake.state.Pos> = Vec.with_capacity(bloodsnake.state.FIELD_CELLS)
+    for y in 0u64..bloodsnake.state.FIELD_HEIGHT {
+        for x in 0u64..bloodsnake.state.FIELD_WIDTH {
+            snake.push(bloodsnake.state.Pos { x, y })
+        }
+    }
+    s.snake = snake
+    s.food = .None
+    s.direction = .Right
+    s
+}
+
+test "view palette uses exactly the four CGA colors" {
+    assert view.cga_black() == ui.Color.srgb(0u8, 0u8, 0u8, 1.0)
+    assert view.cga_cyan() == ui.Color.srgb(85u8, 255u8, 255u8, 1.0)
+    assert view.cga_magenta() == ui.Color.srgb(255u8, 85u8, 255u8, 1.0)
+    assert view.cga_white() == ui.Color.srgb(255u8, 255u8, 255u8, 1.0)
+}
+
+test "view geometry fits 640x480 with 24 px square cells" {
+    assert view.CELL_PX == 24.0
+    assert view.FIELD_W == view.CELL_PX * bloodsnake.state.FIELD_WIDTH.to_f32()
+    assert view.FIELD_H == view.CELL_PX * bloodsnake.state.FIELD_HEIGHT.to_f32()
+    assert view.FIELD_W == 576.0 && view.FIELD_H == 384.0
+    assert view.PANEL_H + view.FIELD_H + view.BOARD_PAD_BOTTOM == view.WINDOW_H
+    assert view.FIELD_W + view.BOARD_PAD_X * 2.0 == view.WINDOW_W
+}
+
+test "view draws initial scene and only reads game state" {
+    let s = bloodsnake.rules.initial(40u64, 7u64)
+    let before = snapshot(s)
+    let w = ui.Scene.open<Msg>(64, view.WINDOW_W, view.WINDOW_H)
+    w.prefer(.Instant)
     let sh = ui.FakeShell {}
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
-    w.input_with(mut s, .Key { key: ui.KeyIn.Up }, draw, on)
-    assert s.last == .Up
-    assert s.armed
-    assert s.gen == 1u64
-    assert s.ticks == 0u64
-    w.input_with(mut s, .Tick { now_ns: 250_000_000u64 }, draw, on)
-    assert s.ticks == 1u64
-    w.input_with(mut s, .Tick { now_ns: 500_000_000u64 }, draw, on)
-    assert s.ticks == 2u64
+    let after = snapshot(s)
+    assert same_snapshot(before, after)
+    assert no_canvas_overflow(w)
+
+    let root = ui.Id.root().child("root")
+    let panel = root.child("panel")
+    let board = root.child("board")
+    let field = board.child("field")
+    let .Some(pr) = w.rect_of(panel) else { assert false; return }
+    assert pr.x == 0.0 && pr.y == 0.0 && pr.w == 640.0 && pr.h == 64.0
+    let .Some(br) = w.rect_of(board) else { assert false; return }
+    assert br.x == 0.0 && br.y == 64.0 && br.w == 640.0 && br.h == 416.0
+    let .Some(fr) = w.rect_of(field) else { assert false; return }
+    assert fr.x == 32.0 && fr.y == 64.0 && fr.w == 576.0 && fr.h == 384.0
+    assert fr.y + fr.h + 32.0 == 480.0
+
+    let .Some(title) = w.rect_of(panel.child("title")) else { assert false; return }
+    assert title.w > 0.0 && title.h > 0.0
+    assert title.x >= 32.0 && title.y >= 0.0 && title.y + title.h <= 64.0
+    assert w.rect_of(panel.child("stat-score").child("score-value")) is .Some(_)
+    assert w.rect_of(panel.child("stat-high").child("high-value")) is .Some(_)
+    assert w.rect_of(panel.child("stat-level").child("level-value")) is .Some(_)
 }
 
-test "on emits quit on Escape" {
-    let s = State {}
-    let w = ui.Scene.open<Msg>(64, 640.0, 480.0)
+test "view canvas layers stay within pkg/ui limits for a 384-cell snake" {
+    // Один канвас выдержит не более 128 треугольников; 48 клеток полосы + глаза = 100.
+    assert view.SNAKE_BAND_CELLS == 48u64
+    assert view.SNAKE_BANDS * view.SNAKE_BAND_ROWS == bloodsnake.state.FIELD_HEIGHT
+    assert 48u64 * 2u64 + 4u64 <= ui.canvas.CTX_TRIS
+
+    let full = full_snake_state()
+    let base_ctx = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, view.FIELD_W, view.FIELD_H), 0u64)
+    view.paint_field_base(mut base_ctx)
+    assert base_ctx.tri_len() == 10u64 && base_ctx.len() == 38u64
+
+    let food_ctx = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, view.FIELD_W, view.FIELD_H), 0u64)
+    view.paint_food(mut food_ctx, Option<bloodsnake.state.Pos>.Some(bloodsnake.state.Pos { x: 5u64, y: 6u64 }))
+    assert food_ctx.tri_len() == 4u64 && food_ctx.len() == 0u64
+
+    for band in 0u64..view.SNAKE_BANDS {
+        let c = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, view.FIELD_W, view.FIELD_H), 0u64)
+        view.paint_snake_band(mut c, full, band)
+        assert c.len() == 0u64
+        assert c.tri_len() <= ui.canvas.CTX_TRIS
+        if band == 0u64 {
+            assert c.tri_len() == 100u64
+        } else {
+            assert c.tri_len() == 96u64
+        }
+    }
+
+    let w = ui.Scene.open<Msg>(64, view.WINDOW_W, view.WINDOW_H)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(full, mut sh, ui.OutlineText {}, draw)
+    assert no_canvas_overflow(w)
+}
+
+test "main window quits on Escape and keeps the initial state" {
+    let s = bloodsnake.rules.initial(0u64, 0u64)
+    let before = snapshot(s)
+    let w = ui.Scene.open<Msg>(64, view.WINDOW_W, view.WINDOW_H)
     let sh = ui.FakeShell {}
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
     w.input_with(mut s, .Key { key: ui.KeyIn.Escape }, draw, on)
     assert w.quit
+    assert same_snapshot(before, snapshot(s))
 }
