@@ -498,3 +498,99 @@ test "runtime: high score lives across restart and menu and resets only with a n
     let seeded = Runtime.new(31u64, 70u64)
     assert seeded.game.high_score == 70u64
 }
+
+priv fn expect_events(got: Vec<bloodsnake.sound.Event>, a: bloodsnake.sound.Event) {
+    assert got.len() == 1u64
+    assert got.get_cloned(0u64) == Option<bloodsnake.sound.Event>.Some(a)
+}
+
+test "runtime: sound events follow real transitions exactly once" {
+    let rt = Runtime.new(41u64, 0u64)
+    assert take_pending(mut rt).len() == 0u64
+
+    // Меню: смена выбора даёт MenuMove, выход по QUIT — без звука.
+    direction(mut rt, .Up)
+    expect_events(take_pending(mut rt), .MenuMove)
+    assert rt.game.menu == .Quit
+    assert confirm(mut rt) is .Quit
+    assert take_pending(mut rt).len() == 0u64
+    direction(mut rt, .Down)
+    expect_events(take_pending(mut rt), .MenuMove)
+    assert rt.game.menu == .Start
+
+    // Старт: короткий бип Start; стрелка в игре звука не даёт.
+    let current = started_token(mut rt)
+    expect_events(take_pending(mut rt), .Start)
+    direction(mut rt, .Up)
+    assert take_pending(mut rt).len() == 0u64
+    rt.game.turn_buffer = .None
+
+    // Еда: первые четыре дают Eat; пятая — Eat и LevelUp ровно по разу.
+    let token = current
+    for i in 0u64..5u64 {
+        let h = head(rt)
+        rt.game.food = .Some(p(h.x + 1u64, h.y))
+        let next = on_tick(mut rt, token.gen, token.epoch) ?? Token { gen: 0u64, epoch: 0u64 }
+        let ev = take_pending(mut rt)
+        if i == 4u64 {
+            assert ev.len() == 2u64
+            assert ev.get_cloned(0u64) == Option<bloodsnake.sound.Event>.Some(.Eat)
+            assert ev.get_cloned(1u64) == Option<bloodsnake.sound.Event>.Some(.LevelUp)
+        } else {
+            expect_events(ev, .Eat)
+        }
+        token = next
+    }
+    assert rt.game.eaten == 5u64 && rt.game.level == 2u64
+
+    // Пауза и продолжение: Pause и Resume по одному разу.
+    assert toggle_pause(mut rt) is .None
+    expect_events(take_pending(mut rt), .Pause)
+    let resumed = toggle_pause(mut rt) ?? Token { gen: 0u64, epoch: 0u64 }
+    expect_events(take_pending(mut rt), .Resume)
+
+    // Game Over: ровно один GameOver; повторный тик и стрелки молчат.
+    let wall: Vec<bloodsnake.state.Pos> = []
+    wall.push(p(23u64, 8u64))
+    wall.push(p(22u64, 8u64))
+    wall.push(p(21u64, 8u64))
+    rt.game.snake = wall
+    rt.game.direction = .Right
+    rt.game.food = .None
+    assert on_tick(mut rt, resumed.gen, resumed.epoch) is .None
+    assert rt.game.phase == .GameOver
+    expect_events(take_pending(mut rt), .GameOver)
+    assert on_tick(mut rt, resumed.gen, resumed.epoch) is .None
+    direction(mut rt, .Up)
+    assert take_pending(mut rt).len() == 0u64
+
+    // Рестарт из GameOver даёт Start; Escape в меню — тишина.
+    let _restart = started_token(mut rt)
+    expect_events(take_pending(mut rt), .Start)
+    assert !escape(mut rt)
+    assert take_pending(mut rt).len() == 0u64
+
+    // Победа: только Win, без Eat/LevelUp; устаревший тик не добавляет звук.
+    let won = Runtime.new(42u64, 0u64)
+    let tw = started_token(mut won)
+    assert take_pending(mut won).len() == 1u64
+    let full: Vec<bloodsnake.state.Pos> = Vec.with_capacity(383u64)
+    for y in 0u64..bloodsnake.state.FIELD_HEIGHT {
+        for x in 0u64..bloodsnake.state.FIELD_WIDTH {
+            if !(x == 1u64 && y == 0u64) {
+                full.push(p(x, y))
+            }
+        }
+    }
+    won.game.snake = full
+    won.game.direction = .Right
+    won.game.food = .Some(p(1u64, 0u64))
+    won.game.eaten = 380u64
+    won.game.score = 3800u64
+    won.game.level = bloodsnake.state.level_for_eaten(380u64)
+    assert on_tick(mut won, tw.gen, tw.epoch) is .None
+    assert won.game.phase == .Won
+    expect_events(take_pending(mut won), .Win)
+    assert on_tick(mut won, tw.gen, tw.epoch) is .None
+    assert take_pending(mut won).len() == 0u64
+}

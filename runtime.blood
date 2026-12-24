@@ -38,6 +38,10 @@ pub struct Runtime {
     pub gen: u64 = 0u64
     pub epoch: u64 = 0u64
     pub in_flight: Option<Token> = .None
+    /// Звуковой банк; в тестах и до старта main отключён.
+    pub bank: bloodsnake.sound.Bank
+    /// Очередь звуковых событий, которую main проигрывает вне чистых правил.
+    pub pending: Vec<bloodsnake.sound.Event>
 }
 
 /// Новый runtime в фазе Menu: стартовое состояние и ГСЧ по seed.
@@ -45,7 +49,18 @@ pub fn Runtime.new(seed: u64, high_score: u64) -> Runtime {
     let rng = std.rand.seeded(seed)
     let pick = rng.next()
     let game = bloodsnake.rules.initial(high_score, pick)
-    Runtime { game, rng }
+    Runtime { game, rng, bank: bloodsnake.sound.Bank.silent(), pending: Vec.new() }
+}
+
+/// Забирает накопленные звуковые события и очищает очередь.
+pub fn take_pending(mut rt: Runtime) -> Vec<bloodsnake.sound.Event> {
+    let out = rt.pending.clone()
+    rt.pending = Vec.new()
+    out
+}
+
+priv fn emit(mut rt: Runtime, e: bloodsnake.sound.Event) {
+    rt.pending.push(e)
 }
 
 /// Интервал до следующего тика для текущего уровня, мс.
@@ -83,6 +98,7 @@ pub fn confirm(mut rt: Runtime) -> ConfirmResult {
                 .Start => {
                     let pick = rt.rng.next()
                     bloodsnake.rules.start(mut rt.game, pick)
+                    emit(mut rt, .Start)
                     .Started { tok: arm_new_chain(mut rt) }
                 }
                 .Quit => .Quit,
@@ -91,6 +107,7 @@ pub fn confirm(mut rt: Runtime) -> ConfirmResult {
         .GameOver | .Won => {
             let pick = rt.rng.next()
             bloodsnake.rules.restart(mut rt.game, pick)
+            emit(mut rt, .Start)
             .Started { tok: arm_new_chain(mut rt) }
         }
         .Playing | .Paused => .Ignore,
@@ -102,12 +119,14 @@ pub fn toggle_pause(mut rt: Runtime) -> Option<Token> {
     match rt.game.phase {
         .Playing => {
             bloodsnake.rules.pause(mut rt.game)
+            emit(mut rt, .Pause)
             rt.epoch += 1u64
             rt.in_flight = .None
             .None
         }
         .Paused => {
             bloodsnake.rules.resume(mut rt.game)
+            emit(mut rt, .Resume)
             .Some(arm_next(mut rt))
         }
         _ => .None,
@@ -130,6 +149,7 @@ pub fn escape(mut rt: Runtime) -> bool {
 pub fn direction(mut rt: Runtime, d: bloodsnake.state.Direction) {
     if rt.game.phase == .Menu {
         bloodsnake.rules.menu_toggle(mut rt.game)
+        emit(mut rt, .MenuMove)
         return
     }
     bloodsnake.rules.turn(mut rt.game, d)
@@ -150,7 +170,21 @@ pub fn on_tick(mut rt: Runtime, gen: u64, epoch: u64) -> Option<Token> {
     }
     rt.in_flight = .None
     let pick = rt.rng.next()
+    let before_phase = rt.game.phase
+    let before_eaten = rt.game.eaten
+    let before_level = rt.game.level
     bloodsnake.rules.tick(mut rt.game, pick)
+    let events = bloodsnake.sound.tick_events(
+        before_phase,
+        before_eaten,
+        before_level,
+        rt.game.phase,
+        rt.game.eaten,
+        rt.game.level,
+    )
+    for e in events {
+        rt.pending.push(e)
+    }
     if rt.game.phase == .Playing {
         .Some(arm_next(mut rt))
     } else {

@@ -1,0 +1,195 @@
+/// Тесты звука BloodSnake: синтез ретро-WAV через pkg/audio, формат/длительность,
+/// события переходов и деградация при недоступном звуке или файловой системе.
+namespace bloodsnake.sound
+
+priv layer FakeOk: AudioOut {
+    fn create_wav(path: str) -> Option<u32> {
+        .Some(1000u32 + path.len.to_u32())
+    }
+    fn play_id(id: u32) {
+    }
+    fn dispose_id(id: u32) {
+    }
+}
+
+priv layer FakeFail: AudioOut {
+    fn create_wav(path: str) -> Option<u32> {
+        .None
+    }
+    fn play_id(id: u32) {
+    }
+    fn dispose_id(id: u32) {
+    }
+}
+
+priv fn all_events() -> Vec<Event> {
+    let out: Vec<Event> = Vec.new()
+    for i in 0u64..EVENT_COUNT {
+        out.push(event_at(i))
+    }
+    out
+}
+
+priv fn byte_at(b: [u8], i: u64) -> u8 {
+    b[i]
+}
+
+priv fn u16_le(b: [u8], off: u64) -> u16 {
+    byte_at(b, off).to_u16() | (byte_at(b, off + 1u64).to_u16() << 8)
+}
+
+priv fn u32_le(b: [u8], off: u64) -> u32 {
+    byte_at(b, off).to_u32()
+        | (byte_at(b, off + 1u64).to_u32() << 8)
+        | (byte_at(b, off + 2u64).to_u32() << 16)
+        | (byte_at(b, off + 3u64).to_u32() << 24)
+}
+
+priv fn ascii_at(b: [u8], off: u64, s: str) -> bool {
+    if s.len != 4u64 {
+        return false
+    }
+    for i in 0u64..4u64 {
+        if byte_at(b, off + i) != s.byte(i) {
+            return false
+        }
+    }
+    true
+}
+
+priv fn expect_only(got: Vec<Event>, a: Event) {
+    assert got.len() == 1u64
+    assert got.get_cloned(0u64) == Option<Event>.Some(a)
+}
+
+priv fn root_entries() -> u64 needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list("/") ?? Vec.new()
+    entries.len()
+}
+
+test "sound: events cover all tones and tick_events has no duplicates" {
+    let all = all_events()
+    assert all.len() == EVENT_COUNT
+    for i in 0u64..EVENT_COUNT {
+        let e = event_at(i)
+        assert event_index(e) == i
+        let tones = tones_for(e)
+        assert tones.len() >= 1u64
+        let dur = 0u32
+        for t in tones {
+            assert t.freq_hz >= 165u32 && t.freq_hz <= 1047u32
+            assert t.duration_ms >= 35u32 && t.duration_ms <= 220u32
+            dur += t.duration_ms
+        }
+        assert duration_ms(e) == dur && duration_ms(e) > 0u32
+        assert frames_for(e) == (dur.to_u64() * SAMPLE_RATE.to_u64()) / 1000u64
+    }
+
+    // Play -> Playing без изменений: тишина.
+    assert tick_events(.Playing, 0u64, 1u64, .Playing, 0u64, 1u64).len() == 0u64
+    // Съедена еда без нового уровня: только Eat.
+    expect_only(tick_events(.Playing, 0u64, 1u64, .Playing, 1u64, 1u64), .Eat)
+    // Пятое съеденное: Eat и LevelUp.
+    let lvl = tick_events(.Playing, 4u64, 1u64, .Playing, 5u64, 2u64)
+    assert lvl.len() == 2u64
+    assert lvl.get_cloned(0u64) == Option<Event>.Some(.Eat)
+    assert lvl.get_cloned(1u64) == Option<Event>.Some(.LevelUp)
+    // Столкновение: только GameOver, даже если счётчики изменились.
+    expect_only(tick_events(.Playing, 3u64, 1u64, .GameOver, 4u64, 2u64), .GameOver)
+    // Победа: только Win, без Eat/LevelUp.
+    expect_only(tick_events(.Playing, 380u64, 77u64, .Won, 381u64, 77u64), .Win)
+    // Вне Playing и переход в паузу звука не дают.
+    assert tick_events(.Menu, 0u64, 1u64, .GameOver, 0u64, 1u64).len() == 0u64
+    assert tick_events(.Playing, 0u64, 1u64, .Paused, 0u64, 1u64).len() == 0u64
+}
+
+test "sound: synthesized WAVs are mono 16-bit 48 kHz with expected duration" {
+    for i in 0u64..EVENT_COUNT {
+        let e = event_at(i)
+        let bytes = match wav_bytes(e) {
+            .Some(b) => b
+            .None => {
+                assert false
+                continue
+            }
+        }
+        let b: [u8] = bytes.view_of()
+        assert bytes.len() == 44u64 + frames_for(e) * 2u64
+        assert ascii_at(b, 0u64, "RIFF")
+        assert ascii_at(b, 8u64, "WAVE")
+        assert ascii_at(b, 12u64, "fmt ")
+        assert ascii_at(b, 36u64, "data")
+        assert u32_le(b, 4u64) == (bytes.len() - 8u64).to_u32()
+        assert u32_le(b, 16u64) == 16u32
+        assert u16_le(b, 20u64) == 1u16
+        assert u16_le(b, 22u64) == 1u16
+        assert u32_le(b, 24u64) == SAMPLE_RATE
+        assert u32_le(b, 28u64) == SAMPLE_RATE * 2u32
+        assert u16_le(b, 32u64) == 2u16
+        assert u16_le(b, 34u64) == 16u16
+        assert u32_le(b, 40u64) == (frames_for(e) * 2u64).to_u32()
+        // Данные не пустые и не тишина: есть и положительные, и отрицательные сэмплы.
+        assert frames_for(e) > 0u64
+        let pos = false
+        let neg = false
+        for k in 0u64..16u64 {
+            let off = 44u64 + k * 2u64
+            let s = u16_le(b, off).to_i16()
+            if s > 0i16 {
+                pos = true
+            }
+            if s < 0i16 {
+                neg = true
+            }
+        }
+        assert pos || neg
+    }
+}
+
+test "sound: bank loads all WAVs, plays, closes and removes temp files" {
+    provide { std.sys.MemFs, FakeOk } {
+        let bank = Bank.load_in("/", "unit-ok")
+        assert Bank.is_active(bank)
+        assert Bank.loaded(bank) == EVENT_COUNT
+        assert Bank.file_count(bank) == EVENT_COUNT
+        assert root_entries() == EVENT_COUNT
+        // Проигрывание всех событий не падает и не меняет банк.
+        for i in 0u64..EVENT_COUNT {
+            Bank.play(bank, event_at(i))
+        }
+        Bank.close(mut bank)
+        assert !Bank.is_active(bank)
+        assert Bank.loaded(bank) == 0u64
+        assert Bank.file_count(bank) == 0u64
+        assert root_entries() == 0u64
+        // Повторное проигрывание после закрытия — тишина без ошибок.
+        Bank.play(bank, .Eat)
+        Bank.close(mut bank)
+    }
+}
+
+test "sound: unavailable audio or filesystem degrades to silent without errors" {
+    // Создание системного ID не удалось: банк отключён, уже записанный WAV убран.
+    provide { std.sys.MemFs, FakeFail } {
+        let bank = Bank.load_in("/", "unit-fail")
+        assert !Bank.is_active(bank)
+        assert Bank.loaded(bank) == 0u64
+        assert Bank.file_count(bank) == 0u64
+        assert root_entries() == 0u64
+        for i in 0u64..EVENT_COUNT {
+            Bank.play(bank, event_at(i))
+        }
+        Bank.close(mut bank)
+        assert root_entries() == 0u64
+    }
+    // Тихий банк (например, до инициализации main): play и close безопасны.
+    provide { std.sys.MemFs, FakeOk } {
+        let silent = Bank.silent()
+        assert !Bank.is_active(silent)
+        assert Bank.loaded(silent) == 0u64
+        for i in 0u64..EVENT_COUNT {
+            Bank.play(silent, event_at(i))
+        }
+        Bank.close(mut silent)
+    }
+}

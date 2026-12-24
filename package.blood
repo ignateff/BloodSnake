@@ -5,5 +5,16 @@ Package {
     toolchain: "0.0.22"
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "audio", source: .Blood, caps: [.Fs] }
     ]
+    ffi: .Some { value: Ffi {
+        symbols: [
+            "CFURLCreateFromFileSystemRepresentation",
+            "AudioServicesCreateSystemSoundID",
+            "AudioServicesPlaySystemSound",
+            "AudioServicesDisposeSystemSoundID",
+            "CFRelease",
+        ]
+        macos: Link { frameworks: ["AudioToolbox", "CoreFoundation"] }
+    } }
 }

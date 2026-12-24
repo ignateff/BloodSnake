@@ -168,7 +168,9 @@ test "main window quits on Escape and keeps the initial state" {
     let w = ui.Scene.open<bloodsnake.runtime.Msg>(64, view.WINDOW_W, view.WINDOW_H)
     let sh = ui.FakeShell {}
     let _ = w.step_with(rt, mut sh, ui.OutlineText {}, draw)
-    w.input_with(mut rt, .Key { key: ui.KeyIn.Escape }, draw, on)
+    provide { bloodsnake.sound.AudioOut.Silent, std.sys.MemFs } {
+        w.input_with(mut rt, .Key { key: ui.KeyIn.Escape }, draw, on)
+    }
     assert w.quit
     assert same_snapshot(before, snapshot(rt.game))
     assert rt.in_flight is .None
