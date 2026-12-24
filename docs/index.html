@@ -1,0 +1,687 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BloodSnake — ретро «Змейка» на Blood, играть в браузере</title>
+<meta name="description" content="BloodSnake — классическая «Змейка» на языке Blood 0.0.22 для macOS Apple Silicon и веб-демо в браузере.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23000'/%3E%3Crect x='2' y='6' width='12' height='4' fill='%2355ffff'/%3E%3Crect x='11' y='6' width='3' height='4' fill='%23ffffff'/%3E%3C/svg%3E">
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #000;
+    --panel: #050607;
+    --cyan: #55ffff;
+    --cyan-dim: #1d6f7a;
+    --magenta: #ff55ff;
+    --magenta-dim: #6b2a6b;
+    --white: #f4f4f4;
+    --dim: #9aa0b4;
+    --line: #17323a;
+  }
+  * { box-sizing: border-box; }
+  html {
+    scroll-behavior: smooth;
+    scroll-padding-top: 16px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+  }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--white);
+  }
+  body {
+    font: 16px/1.6 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    overflow-x: hidden;
+    -webkit-text-size-adjust: 100%;
+  }
+  /* CRT-полосы: жёсткие ступеньки без плавных градиентов */
+  body::after {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    pointer-events: none;
+    background-image: repeating-linear-gradient(
+      to bottom,
+      rgba(0, 0, 0, .22) 0px,
+      rgba(0, 0, 0, .22) 1px,
+      transparent 1px,
+      transparent 3px
+    );
+  }
+  a { color: var(--magenta); text-decoration: none; }
+  a:hover, a:focus-visible { color: var(--cyan); text-decoration: underline; }
+  a:focus-visible, button:focus-visible {
+    outline: 2px solid var(--white);
+    outline-offset: 3px;
+  }
+  img { max-width: 100%; height: auto; }
+
+  .wrap {
+    width: 100%;
+    max-width: 980px;
+    margin: 0 auto;
+    padding: 0 20px;
+  }
+
+  /* ── Шапка / hero ─────────────────────────────────────────── */
+  .hero {
+    border-bottom: 2px solid var(--cyan-dim);
+    padding: 48px 0 36px;
+    background: var(--bg);
+  }
+  .kicker {
+    margin: 0 0 14px;
+    color: var(--magenta);
+    font-size: 12px;
+    letter-spacing: .18em;
+    text-transform: uppercase;
+  }
+  h1 {
+    margin: 0;
+    font-size: clamp(2.4rem, 10vw, 5rem);
+    line-height: 1;
+    letter-spacing: .06em;
+    color: var(--cyan);
+    text-shadow: 4px 4px 0 #5c1f5c;
+    font-weight: 700;
+  }
+  .subtitle {
+    margin: 16px 0 0;
+    color: var(--white);
+    font-size: clamp(14px, 2.2vw, 18px);
+    letter-spacing: .04em;
+  }
+  .subtitle span { color: var(--magenta); }
+  .lead {
+    margin: 18px 0 0;
+    max-width: 68ch;
+    color: var(--dim);
+  }
+  .lead strong { color: var(--white); font-weight: 700; }
+  .snake {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin: 26px 0 0;
+    height: 16px;
+  }
+  .snake i {
+    display: block;
+    width: 14px;
+    height: 14px;
+    background: var(--cyan);
+  }
+  .snake i.head {
+    position: relative;
+    width: 16px;
+    height: 16px;
+    background: var(--white);
+  }
+  .snake i.head::before {
+    content: "";
+    position: absolute;
+    top: 3px;
+    right: 3px;
+    width: 4px;
+    height: 4px;
+    background: #000;
+  }
+  .snake i.food {
+    margin-left: 18px;
+    background: var(--magenta);
+    outline: 2px solid #000;
+    outline-offset: -4px;
+  }
+  .cta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin: 26px 0 0;
+  }
+  .btn {
+    display: inline-block;
+    padding: 12px 18px;
+    border: 2px solid var(--cyan);
+    background: var(--cyan);
+    color: #000;
+    font: inherit;
+    font-weight: 700;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+    text-decoration: none;
+    cursor: pointer;
+  }
+  .btn:hover, .btn:focus-visible {
+    background: var(--magenta);
+    border-color: var(--magenta);
+    color: #000;
+    text-decoration: none;
+  }
+  .btn--ghost {
+    background: transparent;
+    color: var(--magenta);
+    border-color: var(--magenta);
+  }
+  .btn--ghost:hover, .btn--ghost:focus-visible {
+    background: transparent;
+    color: var(--cyan);
+    border-color: var(--cyan);
+  }
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 22px 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .chips li {
+    border: 1px solid var(--cyan-dim);
+    color: var(--cyan);
+    padding: 3px 9px;
+    font-size: 12px;
+    letter-spacing: .04em;
+  }
+
+  /* ── Секции ───────────────────────────────────────────────── */
+  main { padding: 8px 0 24px; }
+  section {
+    padding: 40px 0 8px;
+  }
+  h2 {
+    margin: 0 0 8px;
+    font-size: clamp(20px, 4vw, 28px);
+    letter-spacing: .08em;
+    text-transform: uppercase;
+    color: var(--magenta);
+  }
+  h2::before { content: "> "; color: var(--cyan); }
+  .section-note {
+    margin: 0 0 20px;
+    color: var(--dim);
+    max-width: 72ch;
+  }
+
+  /* ── Игра ─────────────────────────────────────────────────── */
+  .play-panel {
+    border: 2px solid var(--cyan-dim);
+    background: var(--panel);
+    padding: 24px 20px 22px;
+  }
+  .game-frame {
+    position: relative;
+    width: 100%;
+    max-width: 640px;
+    margin: 0 auto;
+    aspect-ratio: 4 / 3;
+    background: #000;
+    box-shadow: 0 0 0 2px var(--cyan), 0 0 0 6px #000, 0 0 0 8px #1d3f46;
+  }
+  .game-frame iframe {
+    position: absolute;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+    border: 0;
+    background: #000;
+  }
+  .game-note {
+    max-width: 640px;
+    margin: 18px auto 0;
+    text-align: center;
+  }
+  .game-hint {
+    margin: 0;
+    color: var(--white);
+  }
+  .game-hint kbd, .key {
+    display: inline-block;
+    padding: 1px 6px;
+    border: 1px solid var(--magenta-dim);
+    background: #000;
+    color: var(--cyan);
+    font: inherit;
+  }
+  .game-status {
+    margin: 8px 0 0;
+    min-height: 1.6em;
+    color: var(--cyan);
+    font-size: 14px;
+  }
+  .game-links {
+    margin: 6px 0 0;
+    font-size: 14px;
+  }
+
+  /* ── Управление ───────────────────────────────────────────── */
+  .table-wrap {
+    width: 100%;
+    max-width: 760px;
+    overflow-x: auto;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 15px;
+  }
+  caption {
+    text-align: left;
+    color: var(--dim);
+    padding-bottom: 10px;
+    font-size: 13px;
+  }
+  th, td {
+    border: 1px solid var(--line);
+    padding: 10px 12px;
+    text-align: left;
+    vertical-align: top;
+  }
+  th {
+    background: #071014;
+    color: var(--magenta);
+    font-weight: 700;
+    letter-spacing: .04em;
+    white-space: nowrap;
+  }
+  td:first-child { white-space: nowrap; }
+  tbody tr:nth-child(odd) td { background: #030405; }
+  .callout {
+    margin: 18px 0 0;
+    max-width: 760px;
+    padding: 12px 14px;
+    border-left: 4px solid var(--magenta);
+    background: #0a050a;
+    color: var(--white);
+    font-size: 14px;
+  }
+  .callout strong { color: var(--magenta); }
+
+  /* ── Факты ────────────────────────────────────────────────── */
+  .facts {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .facts li {
+    border: 1px solid var(--cyan-dim);
+    background: var(--panel);
+    padding: 14px 16px;
+  }
+  .facts h3 {
+    margin: 0 0 6px;
+    font-size: 14px;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+    color: var(--cyan);
+  }
+  .facts p {
+    margin: 0;
+    color: var(--dim);
+    font-size: 14px;
+  }
+  .facts p b { color: var(--white); font-weight: 700; }
+  .facts code {
+    color: var(--magenta);
+    font: inherit;
+  }
+
+  /* ── Скриншоты ────────────────────────────────────────────── */
+  .shots {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px;
+  }
+  .shot {
+    margin: 0;
+  }
+  .shot--main {
+    grid-column: 1 / -1;
+    max-width: 720px;
+    margin: 0 auto;
+  }
+  .shot a {
+    display: block;
+    border: 2px solid var(--cyan-dim);
+    background: #000;
+    line-height: 0;
+  }
+  .shot a:hover, .shot a:focus-visible { border-color: var(--cyan); }
+  .shot img {
+    display: block;
+    width: 100%;
+    height: auto;
+    image-rendering: pixelated;
+  }
+  .shot figcaption {
+    margin-top: 8px;
+    color: var(--dim);
+    font-size: 13px;
+  }
+  .shot figcaption b { color: var(--white); font-weight: 700; }
+
+  /* ── Ссылки ───────────────────────────────────────────────── */
+  .links {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+  }
+  .link-card {
+    display: block;
+    border: 2px solid var(--magenta-dim);
+    background: var(--panel);
+    padding: 16px;
+    color: var(--white);
+    text-decoration: none;
+  }
+  .link-card:hover, .link-card:focus-visible {
+    border-color: var(--cyan);
+    color: var(--white);
+    text-decoration: none;
+  }
+  .link-card strong {
+    display: block;
+    margin-bottom: 4px;
+    color: var(--magenta);
+    letter-spacing: .04em;
+  }
+  .link-card:hover strong, .link-card:focus-visible strong { color: var(--cyan); }
+  .link-card span { color: var(--dim); font-size: 13px; }
+  .sound-note {
+    margin: 18px 0 0;
+    padding: 12px 14px;
+    border: 2px solid var(--magenta);
+    background: #0a050a;
+    color: var(--white);
+    max-width: 760px;
+  }
+  .sound-note b { color: var(--magenta); }
+  .sound-note a { color: var(--cyan); }
+
+  /* ── Футер ────────────────────────────────────────────────── */
+  footer {
+    margin-top: 40px;
+    border-top: 2px solid var(--cyan-dim);
+    padding: 22px 0 30px;
+    color: var(--dim);
+    font-size: 13px;
+  }
+  footer p { margin: 0 0 6px; }
+  footer .tech { color: var(--cyan); letter-spacing: .04em; }
+
+  /* ── Адаптивность ─────────────────────────────────────────── */
+  @media (max-width: 720px) {
+    .wrap { padding: 0 14px; }
+    .hero { padding: 32px 0 28px; }
+    h1 { text-shadow: 3px 3px 0 #5c1f5c; }
+    .play-panel { padding: 16px 12px 16px; }
+    .facts { grid-template-columns: 1fr; }
+    .shots { grid-template-columns: 1fr; }
+    .shot--main { max-width: none; }
+    .links { grid-template-columns: 1fr; }
+    table { font-size: 14px; }
+    th, td { padding: 8px 9px; }
+    .btn { width: 100%; text-align: center; }
+  }
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="wrap">
+    <p class="kicker">ретро-игра · Blood 0.0.22 · macOS Apple Silicon + WebAssembly</p>
+    <h1>BLOODSNAKE</h1>
+    <p class="subtitle"><span>A retro Snake game written in Blood</span></p>
+    <p class="lead">
+      Классическая <strong>«Змейка»</strong> целиком на языке <strong>Blood 0.0.22</strong> с официальным
+      <code>pkg/ui</code>: нативное окно 640×480 для macOS Apple Silicon со звуком и веб-демо прямо на этой
+      странице — тот же Blood-код, собранный в WebAssembly.
+    </p>
+    <div class="snake" aria-hidden="true">
+      <i></i><i></i><i></i><i></i><i></i><i></i><i class="head"></i><i class="food"></i>
+    </div>
+    <div class="cta">
+      <a class="btn" href="#play">Играть</a>
+      <a class="btn btn--ghost" href="https://github.com/ignateff/BloodSnake/releases">Скачать для macOS</a>
+      <a class="btn btn--ghost" href="https://github.com/ignateff/BloodSnake">GitHub</a>
+    </div>
+    <ul class="chips">
+      <li>Blood 0.0.22</li>
+      <li>640×480</li>
+      <li>Поле 24×16</li>
+      <li>CGA-палитра</li>
+      <li>CRT-полосы</li>
+      <li>39 тестов</li>
+      <li>WebAssembly</li>
+    </ul>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <section id="play" aria-labelledby="play-title">
+    <h2 id="play-title">Играть</h2>
+    <p class="section-note">
+      Веб-версия — тот же Blood-код, собранный в WebAssembly (<code>ui.web</code>): те же правила, поле 24×16 и
+      пиксельная CGA-графика. Звука в веб-демо нет — нативная версия со звуком лежит в Releases.
+    </p>
+    <div class="play-panel">
+      <div class="game-frame">
+        <iframe src="demo/" title="BloodSnake — игра в браузере" width="640" height="480"></iframe>
+      </div>
+      <div class="game-note">
+        <p class="game-hint">
+          <strong>Кликните по полю и нажмите <kbd>Enter</kbd></strong> — начнётся игра.
+          Управление: <kbd>стрелки</kbd> / <kbd>WASD</kbd>, <kbd>Space</kbd> — пауза, <kbd>Esc</kbd> — меню.
+        </p>
+        <p id="game-status" class="game-status" aria-live="polite">Фокус ещё не в игре: кликните внутрь поля.</p>
+        <p class="game-links">
+          <a href="demo/">Открыть игру отдельной страницей ↗</a>
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <section id="controls" aria-labelledby="controls-title">
+    <h2 id="controls-title">Управление</h2>
+    <p class="section-note">
+      В меню выбирается <b>START</b> или <b>QUIT</b>; в игре первый допустимый поворот за тик, разворот на 180°
+      запрещён.
+    </p>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Клавиши</th>
+            <th scope="col">Что делают</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><span class="key">↑ ↓ ← →</span> / <span class="key">W A S D</span></td>
+            <td>Выбор пункта в меню и повороты змейки в игре</td>
+          </tr>
+          <tr>
+            <td><span class="key">Enter</span></td>
+            <td>Старт из меню и рестарт после Game Over или победы</td>
+          </tr>
+          <tr>
+            <td><span class="key">Space</span></td>
+            <td>Пауза и продолжение (новый тик на полный интервал)</td>
+          </tr>
+          <tr>
+            <td><span class="key">Esc</span></td>
+            <td>Возврат в меню; в нативном приложении — выход из меню</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="callout">
+      <strong>Нужна клавиатура.</strong> В веб-демо нет тач-управления: на телефоне без физической клавиатуры
+      играть не получится — откройте страницу на компьютере.
+    </p>
+  </section>
+
+  <section id="facts" aria-labelledby="facts-title">
+    <h2 id="facts-title">Что сделано</h2>
+    <p class="section-note">Коротко о том, как устроен проект — по README и коду репозитория.</p>
+    <ul class="facts">
+      <li>
+        <h3>Нативная игра</h3>
+        <p>
+          Blood 0.0.22 и официальный <code>pkg/ui</code>: окно <b>640×480</b>, поле <b>24×16</b> (384 клетки по
+          24 px), меню START/QUIT, пауза, Game Over, победа и рекорд сеанса.
+        </p>
+      </li>
+      <li>
+        <h3>Ретро-графика</h3>
+        <p>
+          Пиксельная <b>CGA-палитра</b>: чёрный, голубой, пурпурный, белый. Лёгкие горизонтальные
+          <b>CRT-полосы</b>, короткие английские надписи.
+        </p>
+      </li>
+      <li>
+        <h3>Звук в нативной версии</h3>
+        <p>
+          Короткие квадратные <b>ретро-бипы</b>: синтез через <code>pkg/audio</code>, вывод через системный
+          <code>AudioToolbox</code> по FFI, без внешних движков. При недоступности звука игра работает без ошибок.
+        </p>
+      </li>
+      <li>
+        <h3>39 тестов</h3>
+        <p>
+          Unit- и property/fuzz-тесты (3 property-теста, <code>blood test --fuzz 50</code>), headless-сценарии
+          ввода через <code>ui.Scene</code>/<code>FakeShell</code>.
+        </p>
+      </li>
+      <li>
+        <h3>Один таймерный цикл</h3>
+        <p>
+          Единственная цепочка <code>cmds.after</code> с токеном поколения/эпохи: пауза останавливает цепочку,
+          продолжение запускает новый тик на полный интервал, старые тики гасятся.
+        </p>
+      </li>
+      <li>
+        <h3>Чистые правила</h3>
+        <p>
+          Детерминированные переходы состояния без UI, системного времени и ГСЧ: RNG и выбор клетки для еды
+          передаются явно; игровая логика покрыта тестами отдельно от окна.
+        </p>
+      </li>
+      <li>
+        <h3>Веб-версия</h3>
+        <p>
+          Тот же Blood-код собран в <b>WebAssembly</b> через <code>ui.web</code>: <b>0 импортов</b> у wasm,
+          рендер 640×480 в браузере, свой минимальный хост на JS.
+        </p>
+      </li>
+      <li>
+        <h3>Без звука в вебе</h3>
+        <p>
+          Осознанное ограничение демо: <code>AudioToolbox</code> в wasm недоступен, а игровая логика от звука не
+          зависит. Нативная версия со звуком — в Releases.
+        </p>
+      </li>
+    </ul>
+  </section>
+
+  <section id="screenshots" aria-labelledby="screenshots-title">
+    <h2 id="screenshots-title">Скриншоты нативной версии</h2>
+    <p class="section-note">Сняты с реального окна 640×480 на Blood 0.0.22. Нажмите на изображение, чтобы открыть оригинал.</p>
+    <div class="shots">
+      <figure class="shot shot--main">
+        <a href="screenshot-game.png"><img src="screenshot-game.png" width="640" height="480" alt="Игровой экран BloodSnake: поле 24×16, змейка, еда и счёт"></a>
+        <figcaption><b>Игровой экран.</b> Поле 24×16, змейка, еда, счёт, рекорд и уровень.</figcaption>
+      </figure>
+      <figure class="shot">
+        <a href="screenshot-menu.png"><img src="screenshot-menu.png" width="640" height="480" alt="Меню BloodSnake с пунктами START и QUIT"></a>
+        <figcaption><b>Меню.</b> START / QUIT, выбор стрелками или WASD.</figcaption>
+      </figure>
+      <figure class="shot">
+        <a href="screenshot-paused.png"><img src="screenshot-paused.png" width="640" height="480" alt="Экран паузы BloodSnake"></a>
+        <figcaption><b>Пауза.</b> Space останавливает тик, Space продолжает.</figcaption>
+      </figure>
+      <figure class="shot">
+        <a href="screenshot-gameover.png"><img src="screenshot-gameover.png" width="640" height="480" alt="Экран Game Over BloodSnake"></a>
+        <figcaption><b>Game Over.</b> Enter — рестарт, Esc — в меню.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section id="links" aria-labelledby="links-title">
+    <h2 id="links-title">Исходники и релизы</h2>
+    <div class="links">
+      <a class="link-card" href="https://github.com/ignateff/BloodSnake/releases">
+        <strong>Releases →</strong>
+        <span>Готовый бинарник BloodSnake для macOS Apple Silicon (arm64): zip и контрольные суммы SHA256.</span>
+      </a>
+      <a class="link-card" href="https://github.com/ignateff/BloodSnake">
+        <strong>GitHub-репозиторий →</strong>
+        <span>Исходники на Blood, тесты, правила, ADR и веб-сборка.</span>
+      </a>
+      <a class="link-card" href="https://github.com/ignateff/BloodSnake#readme">
+        <strong>README →</strong>
+        <span>Сборка и запуск, управление, архитектура, требования: macOS 15+ и Blood 0.0.22.</span>
+      </a>
+    </div>
+    <p class="sound-note">
+      <b>Веб-демо без звука; нативная версия со звуком — в <a href="https://github.com/ignateff/BloodSnake/releases">Releases</a>.</b>
+      Для нативного запуска нужны macOS 15+ на Apple Silicon; бинарник подписан ad-hoc и не нотаризован Apple.
+    </p>
+  </section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <p class="tech">BloodSnake · Blood 0.0.22 · WebAssembly · 2026</p>
+    <p>Вся игровая логика и отрисовка — на Blood; JS-модули <code>ui.web</code> взяты из Blood 0.0.22 (MIT).</p>
+  </div>
+</footer>
+
+<script>
+// Подсветка статуса фокуса в встроенной игре. Доступ к содержимому iframe
+// обёрнут в try/catch: при открытии не с того же origin страница не ломается.
+(function () {
+  const frame = document.querySelector('.game-frame iframe');
+  const status = document.getElementById('game-status');
+  if (!frame || !status) return;
+
+  // Клик по iframe передаёт фокус в документ игры; сама игра фокусирует #surface.
+  // Если браузер не передал фокус (или фокус остался на iframe), подстрахуемся
+  // и сфокусируем игровое поле после клика.
+  function bind() {
+    let doc;
+    try {
+      doc = frame.contentDocument;
+    } catch (err) {
+      return;
+    }
+    if (!doc) return;
+    const surface = doc.getElementById('surface');
+    if (!surface) return;
+    const setStatus = (text) => { status.textContent = text; };
+    surface.addEventListener('focus', () => setStatus('Игра активна: клавиатура работает (Enter — старт, Space — пауза, Esc — меню).'));
+    surface.addEventListener('blur', () => setStatus('Фокус не в игре: кликните внутрь поля.'));
+    doc.addEventListener('pointerdown', () => {
+      if (doc.activeElement !== surface) {
+        try { surface.focus({ preventScroll: true }); } catch (err) { surface.focus(); }
+      }
+    }, true);
+    setStatus('Кликните по полю и нажмите Enter — начнётся игра.');
+  }
+
+  frame.addEventListener('load', bind);
+  if (frame.contentDocument && frame.contentDocument.readyState === 'complete') bind();
+})();
+</script>
+</body>
+</html>
