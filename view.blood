@@ -152,8 +152,30 @@ pub fn paint_food(mut c: ui.canvas.Ctx, food: Option<bloodsnake.state.Pos>) {
     }
 }
 
-/// Рисует статическую сцену состояния `s` в окне 640×480, не изменяя `s`.
-/// `escape` — сообщение, привязанное к Esc (окно закроется по Esc).
+/// Заголовок оверлея фазы; для Playing пустой (оверлей не рисуется).
+pub fn phase_title(phase: bloodsnake.state.Phase) -> str {
+    match phase {
+        .Menu => "PRESS ENTER TO START"
+        .Playing => ""
+        .Paused => "PAUSED"
+        .GameOver => "GAME OVER"
+        .Won => "YOU WIN"
+    }
+}
+
+/// Подсказка управления для фазы.
+pub fn phase_hint(phase: bloodsnake.state.Phase) -> str {
+    match phase {
+        .Menu => "WASD / ARROWS - MOVE   SPACE - PAUSE   ESC - QUIT"
+        .Playing => ""
+        .Paused => "SPACE - RESUME   ESC - MENU"
+        .GameOver => "ENTER - RESTART   ESC - MENU"
+        .Won => "ENTER - RESTART   ESC - MENU"
+    }
+}
+
+/// Рисует сцену состояния `s` в окне 640×480, не изменяя `s`.
+/// `escape` — необязательная привязка Esc (runtime регистрирует клавиши сам).
 pub fn draw<Msg>(s: bloodsnake.state.GameState, mut v: ui.View<Msg>, move escape: Option<Msg>) {
     match escape {
         .Some(msg) => v.key(ui.KeyIn.Escape, ui.Mods {}, move msg),
@@ -182,6 +204,18 @@ pub fn draw<Msg>(s: bloodsnake.state.GameState, mut v: ui.View<Msg>, move escape
         color: .Some(cga_white())
     })
     let stat_box = ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }
+    let overlay_title_st = v.style(ui.Style {
+        font: ui.Font.sized(34.0, ui.FACE_MONO)
+        color: .Some(cga_white())
+        bg: .Some(black)
+        pad: ui.Insets.all(6.0)
+    })
+    let overlay_hint_st = v.style(ui.Style {
+        font: ui.Font.sized(13.0, ui.FACE_MONO)
+        color: .Some(cga_cyan())
+        bg: .Some(black)
+        pad: ui.Insets.all(4.0)
+    })
     let size = ui.Size { w: FIELD_W, h: FIELD_H }
     v.col("root", ui.Box { w: .Fill, h: .Fill, style: root_st }) { mut v =>
         v.row("panel", ui.Box {
@@ -210,6 +244,16 @@ pub fn draw<Msg>(s: bloodsnake.state.GameState, mut v: ui.View<Msg>, move escape
                     v.canvas(key, size, |mut c, _| paint_snake_band(mut c, s, band))
                 }
                 v.canvas("food", size, |mut c, _| paint_food(mut c, s.food))
+                if s.phase != .Playing {
+                    let title = phase_title(s.phase)
+                    let hint = phase_hint(s.phase)
+                    v.col("overlay", ui.Box {
+                        w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 14.0,
+                    }) { mut v =>
+                        v.text("overlay-title", title, overlay_title_st)
+                        v.text("overlay-hint", hint, overlay_hint_st)
+                    }
+                }
             }
         }
     }

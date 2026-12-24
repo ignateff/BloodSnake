@@ -1,28 +1,22 @@
 namespace bloodsnake
 
-/// Сообщения окна тикета 3: пока только выход по Esc.
-@derive(Copy, Eq)
-enum Msg {
-    Quit
+/// Сцена окна: runtime читает GameState и текущий токен таймера, не меняя их.
+fn draw(s: bloodsnake.runtime.Runtime, mut v: ui.View<bloodsnake.runtime.Msg>) {
+    bloodsnake.runtime.draw(s, mut v)
 }
 
-/// Статическая сцена: View читает реальное состояние игры и не меняет его.
-fn draw(s: bloodsnake.state.GameState, mut v: ui.View<Msg>) {
-    bloodsnake.view.draw(s, mut v, .Some(.Quit))
+fn on(
+    mut s: bloodsnake.runtime.Runtime,
+    move msg: bloodsnake.runtime.Msg,
+    move cmds: ui.Cmds<bloodsnake.runtime.Msg>,
+) -> ui.Cmds<bloodsnake.runtime.Msg> {
+    bloodsnake.runtime.on(mut s, move msg, move cmds)
 }
 
-fn on(mut _s: bloodsnake.state.GameState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
-    match msg {
-        .Quit => {
-            cmds.quit()
-            move cmds
-        }
-    }
-}
-
-pub fn main() -> u8 {
-    // Начальное состояние из модели: змейка длины 3 в центре, еда, SCORE 0, HIGH SCORE 0, LEVEL 1.
-    let initial = bloodsnake.rules.initial(0u64, 0u64)
+pub fn main() -> u8 needs { std.sys.Clock } {
+    // Seed выбирается один раз на границе приложения; дальше runtime детерминирован.
+    let seed = std.time.wall_ns().to_u64()
+    let initial = bloodsnake.runtime.Runtime.new(seed, 0u64)
     provide { ui.WindowHost } {
         ui.run("BloodSnake", bloodsnake.view.WINDOW_W, bloodsnake.view.WINDOW_H, move initial, draw, on)
     }

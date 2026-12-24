@@ -46,7 +46,7 @@ priv fn same_snapshot(a: Snapshot, b: Snapshot) -> bool {
     true
 }
 
-priv fn no_canvas_overflow(w: ui.Scene<Msg>) -> bool {
+priv fn no_canvas_overflow(w: ui.Scene<bloodsnake.runtime.Msg>) -> bool {
     for f in ui.lint_layout(w, ui.LayoutLintConfig {}) {
         match f.rule {
             .CanvasOverflow => return false
@@ -54,6 +54,10 @@ priv fn no_canvas_overflow(w: ui.Scene<Msg>) -> bool {
         }
     }
     true
+}
+
+priv fn draw_game(s: bloodsnake.state.GameState, mut v: ui.View<bloodsnake.runtime.Msg>) {
+    view.draw(s, mut v, Option<bloodsnake.runtime.Msg>.Some(bloodsnake.runtime.Msg.Escape))
 }
 
 /// Полная змейка из 384 клеток: все клетки поля по строкам, голова в (0, 0).
@@ -90,10 +94,10 @@ test "view geometry fits 640x480 with 24 px square cells" {
 test "view draws initial scene and only reads game state" {
     let s = bloodsnake.rules.initial(40u64, 7u64)
     let before = snapshot(s)
-    let w = ui.Scene.open<Msg>(64, view.WINDOW_W, view.WINDOW_H)
+    let w = ui.Scene.open<bloodsnake.runtime.Msg>(64, view.WINDOW_W, view.WINDOW_H)
     w.prefer(.Instant)
     let sh = ui.FakeShell {}
-    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_game)
     let after = snapshot(s)
     assert same_snapshot(before, after)
     assert no_canvas_overflow(w)
@@ -145,20 +149,59 @@ test "view canvas layers stay within pkg/ui limits for a 384-cell snake" {
         }
     }
 
-    let w = ui.Scene.open<Msg>(64, view.WINDOW_W, view.WINDOW_H)
+    let w = ui.Scene.open<bloodsnake.runtime.Msg>(64, view.WINDOW_W, view.WINDOW_H)
     w.prefer(.Instant)
     let sh = ui.FakeShell {}
-    let _ = w.step_with(full, mut sh, ui.OutlineText {}, draw)
+    let _ = w.step_with(full, mut sh, ui.OutlineText {}, draw_game)
     assert no_canvas_overflow(w)
 }
 
 test "main window quits on Escape and keeps the initial state" {
-    let s = bloodsnake.rules.initial(0u64, 0u64)
-    let before = snapshot(s)
-    let w = ui.Scene.open<Msg>(64, view.WINDOW_W, view.WINDOW_H)
+    let rt = bloodsnake.runtime.Runtime.new(7u64, 0u64)
+    let before = snapshot(rt.game)
+    let w = ui.Scene.open<bloodsnake.runtime.Msg>(64, view.WINDOW_W, view.WINDOW_H)
     let sh = ui.FakeShell {}
-    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
-    w.input_with(mut s, .Key { key: ui.KeyIn.Escape }, draw, on)
+    let _ = w.step_with(rt, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut rt, .Key { key: ui.KeyIn.Escape }, draw, on)
     assert w.quit
-    assert same_snapshot(before, snapshot(s))
+    assert same_snapshot(before, snapshot(rt.game))
+    assert rt.in_flight is .None
+}
+
+priv fn check_phase_overlay(ph: bloodsnake.state.Phase) {
+    let s = bloodsnake.rules.initial(0u64, 0u64)
+    s.phase = ph
+    let w = ui.Scene.open<bloodsnake.runtime.Msg>(64, view.WINDOW_W, view.WINDOW_H)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_game)
+    assert no_canvas_overflow(w)
+    let field = ui.Id.root().child("root").child("board").child("field")
+    let overlay = field.child("overlay")
+    if ph == .Playing {
+        assert w.rect_of(overlay) is .None
+        return
+    }
+    let .Some(fr) = w.rect_of(field) else { assert false; return }
+    let .Some(or) = w.rect_of(overlay) else { assert false; return }
+    assert or.x >= fr.x && or.y >= fr.y
+    assert or.x + or.w <= fr.x + fr.w + 0.01
+    assert or.y + or.h <= fr.y + fr.h + 0.01
+    assert w.rect_of(overlay.child("overlay-title")) is .Some(_)
+    assert w.rect_of(overlay.child("overlay-hint")) is .Some(_)
+}
+
+test "view shows phase overlays with hints for Menu, Paused, GameOver and Won" {
+    assert view.phase_title(.Menu) == "PRESS ENTER TO START"
+    assert view.phase_title(.Playing) == ""
+    assert view.phase_title(.Paused) == "PAUSED"
+    assert view.phase_title(.GameOver) == "GAME OVER"
+    assert view.phase_title(.Won) == "YOU WIN"
+    assert view.phase_hint(.Paused) == "SPACE - RESUME   ESC - MENU"
+    assert view.phase_hint(.GameOver) == "ENTER - RESTART   ESC - MENU"
+    check_phase_overlay(.Playing)
+    check_phase_overlay(.Menu)
+    check_phase_overlay(.Paused)
+    check_phase_overlay(.GameOver)
+    check_phase_overlay(.Won)
 }

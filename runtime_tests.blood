@@ -1,0 +1,369 @@
+/// Тесты runtime BloodSnake: переходы фаз по клавишам, буфер поворотов,
+/// токен/поколение таймера и headless-сценарии ui.Scene на один активный цикл.
+namespace bloodsnake.runtime
+
+priv fn p(x: u64, y: u64) -> bloodsnake.state.Pos {
+    bloodsnake.state.Pos { x: x, y: y }
+}
+
+priv fn head(rt: Runtime) -> bloodsnake.state.Pos {
+    rt.game.snake.get_cloned(0u64) ?? p(99u64, 99u64)
+}
+
+priv fn expect_buffer(rt: Runtime, want: bloodsnake.state.Direction) {
+    match rt.game.turn_buffer {
+        .Some(d) => assert d == want,
+        .None => assert false,
+    }
+}
+
+priv fn expect_no_buffer(rt: Runtime) {
+    match rt.game.turn_buffer {
+        .None => {}
+        .Some(_) => assert false,
+    }
+}
+
+test "runtime: phase transitions follow Enter, Space and Esc rules" {
+    let rt = Runtime.new(1u64, 0u64)
+    assert rt.game.phase == .Menu
+    assert rt.in_flight is .None
+
+    // Enter в Menu стартует новую игру и взводит цепочку.
+    let tok = confirm(mut rt) ?? Token { gen: 0u64, epoch: 0u64 }
+    assert rt.game.phase == .Playing
+    assert rt.in_flight == .Some(tok)
+    assert rt.game.snake.len() == 3u64
+    assert tok.gen > 0u64
+
+    // Повторный Enter в Playing игнорируется.
+    assert confirm(mut rt) is .None
+    assert rt.in_flight == .Some(tok)
+    assert rt.game.phase == .Playing
+
+    // Space в Playing ставит паузу и снимает in-flight токен.
+    assert toggle_pause(mut rt) is .None
+    assert rt.game.phase == .Paused
+    assert rt.in_flight is .None
+    assert confirm(mut rt) is .None
+    assert rt.game.phase == .Paused
+
+    // Space в Paused продолжает игру и взводит новый токен того же поколения.
+    let tok2 = toggle_pause(mut rt) ?? Token { gen: 0u64, epoch: 0u64 }
+    assert rt.game.phase == .Playing
+    assert tok2.gen == tok.gen
+    assert tok2.epoch > tok.epoch
+    assert rt.in_flight == .Some(tok2)
+
+    // Esc из Playing/Паузы/GameOver/Победы возвращает в Menu и гасит цепочку.
+    assert !escape(mut rt)
+    assert rt.game.phase == .Menu
+    assert rt.in_flight is .None
+    assert rt.game.snake.len() == 3u64 && rt.game.score == 0u64
+
+    // Space в Menu игнорируется, Esc в Menu — выход.
+    assert toggle_pause(mut rt) is .None
+    assert rt.game.phase == .Menu
+    assert escape(mut rt)
+
+    let paused_rt = Runtime.new(2u64, 0u64)
+    let t0 = confirm(mut paused_rt) ?? Token { gen: 0u64, epoch: 0u64 }
+    paused_rt.game.score = 30u64
+    paused_rt.game.high_score = 30u64
+    toggle_pause(mut paused_rt)
+    assert !escape(mut paused_rt)
+    assert paused_rt.game.phase == .Menu
+    assert paused_rt.game.score == 0u64
+    assert paused_rt.game.high_score == 30u64
+    assert paused_rt.in_flight is .None
+    assert t0.gen > 0u64
+}
+
+test "runtime: turn buffer stores first valid turn and clears on tick" {
+    let rt = Runtime.new(3u64, 0u64)
+    // Стрелки в Menu игнорируются.
+    direction(mut rt, .Up)
+    expect_no_buffer(rt)
+
+    let tok = confirm(mut rt) ?? Token { gen: 0u64, epoch: 0u64 }
+    rt.game.food = .None
+
+    // Разворот на 180° запрещён.
+    direction(mut rt, .Left)
+    expect_no_buffer(rt)
+
+    // Первый допустимый поворот буферизуется, вторая команда до тика гаснет.
+    direction(mut rt, .Up)
+    expect_buffer(rt, .Up)
+    direction(mut rt, .Down)
+    expect_buffer(rt, .Up)
+
+    let t1 = on_tick(mut rt, tok.gen, tok.epoch) ?? Token { gen: 0u64, epoch: 0u64 }
+    assert rt.game.direction == .Up
+    assert head(rt) == p(12u64, 7u64)
+    expect_no_buffer(rt)
+
+    // Разворот уже относительно Up запрещён.
+    direction(mut rt, .Down)
+    expect_no_buffer(rt)
+    let t2 = on_tick(mut rt, t1.gen, t1.epoch) ?? Token { gen: 0u64, epoch: 0u64 }
+    assert rt.game.direction == .Up
+    assert head(rt) == p(12u64, 6u64)
+
+    // Поворот перед паузой сохраняется, ввод на паузе игнорируется.
+    direction(mut rt, .Left)
+    expect_buffer(rt, .Left)
+    toggle_pause(mut rt)
+    direction(mut rt, .Right)
+    expect_buffer(rt, .Left)
+    let t3 = toggle_pause(mut rt) ?? Token { gen: 0u64, epoch: 0u64 }
+    let t4 = on_tick(mut rt, t3.gen, t3.epoch) ?? Token { gen: 0u64, epoch: 0u64 }
+    assert rt.game.direction == .Left
+    assert head(rt) == p(11u64, 6u64)
+    expect_no_buffer(rt)
+    assert t2.epoch > 0u64 && t4.epoch > t3.epoch
+}
+
+test "runtime: stale ticks are ignored across pause, resume, menu and restart" {
+    let rt = Runtime.new(4u64, 0u64)
+    let tok1 = confirm(mut rt) ?? Token { gen: 0u64, epoch: 0u64 }
+    rt.game.food = .None
+    let h0 = head(rt)
+    let tok2 = on_tick(mut rt, tok1.gen, tok1.epoch) ?? Token { gen: 0u64, epoch: 0u64 }
+    assert head(rt) == p(h0.x + 1u64, h0.y)
+
+    // Повтор старого токена не двигает и не перевзводит.
+    assert on_tick(mut rt, tok1.gen, tok1.epoch) is .None
+    assert head(rt) == p(h0.x + 1u64, h0.y)
+    assert rt.in_flight == .Some(tok2)
+
+    // Пауза снимает in-flight; продолжение даёт новую эпоху.
+    toggle_pause(mut rt)
+    assert on_tick(mut rt, tok2.gen, tok2.epoch) is .None
+    let tok3 = toggle_pause(mut rt) ?? Token { gen: 0u64, epoch: 0u64 }
+    assert tok3 != tok2
+    let before_stale = head(rt)
+    assert on_tick(mut rt, tok2.gen, tok2.epoch) is .None
+    assert head(rt) == before_stale
+    assert rt.in_flight == .Some(tok3)
+
+    // Чужое поколение и чужая эпоха тоже устарели.
+    assert on_tick(mut rt, tok3.gen + 1u64, tok3.epoch) is .None
+    assert on_tick(mut rt, tok3.gen, tok3.epoch + 1u64) is .None
+    assert head(rt) == before_stale
+    assert rt.in_flight == .Some(tok3)
+
+    // Esc -> Menu -> Enter открывает новое поколение; старый токен мёртв.
+    assert !escape(mut rt)
+    assert rt.game.phase == .Menu && rt.in_flight is .None
+    let tok4 = confirm(mut rt) ?? Token { gen: 0u64, epoch: 0u64 }
+    assert tok4.gen > tok3.gen
+    let fresh_head = head(rt)
+    assert on_tick(mut rt, tok3.gen, tok3.epoch) is .None
+    assert head(rt) == fresh_head
+    assert rt.in_flight == .Some(tok4)
+}
+
+test "runtime: accepted tick re-arms with current level interval and speeds up" {
+    let rt = Runtime.new(5u64, 0u64)
+    let tok = confirm(mut rt) ?? Token { gen: 0u64, epoch: 0u64 }
+    assert interval_ms(rt) == 180u64
+
+    let current = tok
+    for _i in 0u64..5u64 {
+        let h = head(rt)
+        rt.game.food = .Some(p(h.x + 1u64, h.y))
+        let next = on_tick(mut rt, current.gen, current.epoch) ?? Token { gen: 0u64, epoch: 0u64 }
+        // Старый токен после принятого тика больше недействителен.
+        assert on_tick(mut rt, current.gen, current.epoch) is .None
+        current = next
+    }
+    assert rt.game.eaten == 5u64
+    assert rt.game.score == 50u64
+    assert rt.game.level == 2u64
+    assert interval_ms(rt) == 165u64
+    assert rt.game.high_score == 0u64
+}
+
+test "runtime: game over and win stop the chain and Enter restarts keeping high score" {
+    let rt = Runtime.new(6u64, 0u64)
+    let tok = confirm(mut rt) ?? Token { gen: 0u64, epoch: 0u64 }
+    rt.game.food = .None
+    let wall_snake: Vec<bloodsnake.state.Pos> = []
+    wall_snake.push(p(23u64, 8u64))
+    wall_snake.push(p(22u64, 8u64))
+    wall_snake.push(p(21u64, 8u64))
+    rt.game.snake = wall_snake
+    rt.game.direction = .Right
+    rt.game.score = 50u64
+
+    assert on_tick(mut rt, tok.gen, tok.epoch) is .None
+    assert rt.game.phase == .GameOver
+    assert rt.game.high_score == 50u64
+    assert rt.in_flight is .None
+    // В GameOver тик и стрелки игнорируются.
+    assert on_tick(mut rt, tok.gen, tok.epoch) is .None
+    direction(mut rt, .Up)
+    expect_no_buffer(rt)
+
+    let tok2 = confirm(mut rt) ?? Token { gen: 0u64, epoch: 0u64 }
+    assert rt.game.phase == .Playing
+    assert rt.game.snake.len() == 3u64
+    assert head(rt) == p(12u64, 8u64)
+    assert rt.game.score == 0u64
+    assert rt.game.high_score == 50u64
+    assert tok2.gen > tok.gen
+
+    // Победа: заполнение поля 384 клетками останавливает цепочку.
+    let won_rt = Runtime.new(7u64, 0u64)
+    let tw = confirm(mut won_rt) ?? Token { gen: 0u64, epoch: 0u64 }
+    let full: Vec<bloodsnake.state.Pos> = Vec.with_capacity(383u64)
+    for y in 0u64..bloodsnake.state.FIELD_HEIGHT {
+        for x in 0u64..bloodsnake.state.FIELD_WIDTH {
+            if !(x == 1u64 && y == 0u64) {
+                full.push(p(x, y))
+            }
+        }
+    }
+    won_rt.game.snake = full
+    won_rt.game.direction = .Right
+    won_rt.game.food = .Some(p(1u64, 0u64))
+    won_rt.game.eaten = 380u64
+    won_rt.game.score = 3800u64
+    won_rt.game.level = bloodsnake.state.level_for_eaten(380u64)
+    won_rt.game.high_score = 0u64
+    assert on_tick(mut won_rt, tw.gen, tw.epoch) is .None
+    assert won_rt.game.phase == .Won
+    assert won_rt.game.snake.len() == 384u64
+    assert won_rt.game.score == 3810u64
+    assert won_rt.game.high_score == 3810u64
+    assert won_rt.in_flight is .None
+
+    // Enter из победы рестартует с сохранением рекорда.
+    let tw2 = confirm(mut won_rt) ?? Token { gen: 0u64, epoch: 0u64 }
+    assert won_rt.game.phase == .Playing
+    assert won_rt.game.snake.len() == 3u64
+    assert won_rt.game.score == 0u64
+    assert won_rt.game.level == 1u64
+    assert won_rt.game.high_score == 3810u64
+    assert tw2.gen > tw.gen
+}
+
+test "runtime: headless keys drive directions, pause and escape in a 640x480 scene" {
+    let rt = Runtime.new(11u64, 0u64)
+    let w = ui.Scene.open<bloodsnake.runtime.Msg>(64u64, bloodsnake.view.WINDOW_W, bloodsnake.view.WINDOW_H)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let _ = w.step_with(rt, mut sh, text, draw)
+
+    // В Menu стрелки игнорируются, Enter стартует и взводит первый тик на 180 мс.
+    w.input_with(mut rt, ui.Input.Key { key: ui.KeyIn.Up }, draw, on)
+    expect_no_buffer(rt)
+    assert rt.game.phase == .Menu
+    w.input_with(mut rt, ui.Input.Key { key: ui.KeyIn.Enter }, draw, on)
+    assert rt.game.phase == .Playing
+    assert w.next_deadline_ns() == Option<u64>.Some(180_000_000u64)
+    rt.game.food = .None
+
+    // WASD 'w' даёт Up, следующая стрелка до тика гаснет.
+    w.input_with(mut rt, ui.Input.Key { key: ui.KeyIn.Char { ch: 119u32 } }, draw, on)
+    expect_buffer(rt, .Up)
+    w.input_with(mut rt, ui.Input.Key { key: ui.KeyIn.Left }, draw, on)
+    expect_buffer(rt, .Up)
+
+    // Тик на 180 мс применяет Up и перевзводит следующий на 360 мс.
+    w.input_with(mut rt, ui.Input.Tick { now_ns: 180_000_000u64 }, draw, on)
+    assert rt.game.direction == .Up
+    assert head(rt) == p(12u64, 7u64)
+    assert w.next_deadline_ns() == Option<u64>.Some(360_000_000u64)
+
+    // Пауза останавливает цепочку: старый тик на 360 мс игнорируется и не перевзводится.
+    w.input_with(mut rt, ui.Input.Key { key: ui.KeyIn.Space }, draw, on)
+    assert rt.game.phase == .Paused
+    assert rt.in_flight is .None
+    w.input_with(mut rt, ui.Input.Key { key: ui.KeyIn.Down }, draw, on)
+    expect_no_buffer(rt)
+    w.input_with(mut rt, ui.Input.Tick { now_ns: 360_000_000u64 }, draw, on)
+    assert rt.game.phase == .Paused
+    assert head(rt) == p(12u64, 7u64)
+    assert w.next_deadline_ns() is .None
+
+    // Продолжение запускает один новый after на полный интервал (540 мс).
+    w.input_with(mut rt, ui.Input.Key { key: ui.KeyIn.Space }, draw, on)
+    assert rt.game.phase == .Playing
+    assert w.next_deadline_ns() == Option<u64>.Some(540_000_000u64)
+    w.input_with(mut rt, ui.Input.Tick { now_ns: 540_000_000u64 }, draw, on)
+    assert head(rt) == p(12u64, 6u64)
+    assert w.next_deadline_ns() == Option<u64>.Some(720_000_000u64)
+
+    // Esc из Playing -> Menu; Esc в Menu — выход из окна.
+    w.input_with(mut rt, ui.Input.Key { key: ui.KeyIn.Escape }, draw, on)
+    assert rt.game.phase == .Menu
+    assert rt.in_flight is .None
+    assert !w.quit
+    w.input_with(mut rt, ui.Input.Key { key: ui.KeyIn.Escape }, draw, on)
+    assert w.quit
+}
+
+test "runtime: headless timer chain stays single across rapid keys, pause, restart and game over" {
+    let rt = Runtime.new(12u64, 0u64)
+    let w = ui.Scene.open<bloodsnake.runtime.Msg>(64u64, bloodsnake.view.WINDOW_W, bloodsnake.view.WINDOW_H)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let _ = w.step_with(rt, mut sh, text, draw)
+
+    // Быстрые Enter/Space/Space: пауза и продолжение до первого тика не плодят циклы.
+    w.input_with(mut rt, ui.Input.Key { key: ui.KeyIn.Enter }, draw, on)
+    rt.game.food = .None
+    w.input_with(mut rt, ui.Input.Key { key: ui.KeyIn.Space }, draw, on)
+    assert rt.game.phase == .Paused
+    w.input_with(mut rt, ui.Input.Key { key: ui.KeyIn.Space }, draw, on)
+    assert rt.game.phase == .Playing
+    assert w.next_deadline_ns() == Option<u64>.Some(180_000_000u64)
+    w.input_with(mut rt, ui.Input.Tick { now_ns: 180_000_000u64 }, draw, on)
+    // Оба тика на 180 мс пришли, но принят ровно один: голова сдвинулась на одну клетку.
+    assert head(rt) == p(13u64, 8u64)
+    assert w.next_deadline_ns() == Option<u64>.Some(360_000_000u64)
+
+    // Пауза -> продолжение: старый тик на 360 мс устарел, новый двигает один раз.
+    w.input_with(mut rt, ui.Input.Key { key: ui.KeyIn.Space }, draw, on)
+    w.input_with(mut rt, ui.Input.Key { key: ui.KeyIn.Space }, draw, on)
+    assert w.next_deadline_ns() == Option<u64>.Some(360_000_000u64)
+    w.input_with(mut rt, ui.Input.Tick { now_ns: 360_000_000u64 }, draw, on)
+    assert head(rt) == p(14u64, 8u64)
+    assert w.next_deadline_ns() == Option<u64>.Some(540_000_000u64)
+
+    // Пауза -> Esc -> старт: старый тик на 540 мс устарел, новая игра двигается один раз.
+    w.input_with(mut rt, ui.Input.Key { key: ui.KeyIn.Space }, draw, on)
+    w.input_with(mut rt, ui.Input.Key { key: ui.KeyIn.Escape }, draw, on)
+    assert rt.game.phase == .Menu
+    w.input_with(mut rt, ui.Input.Key { key: ui.KeyIn.Enter }, draw, on)
+    assert rt.game.phase == .Playing
+    rt.game.food = .None
+    assert w.next_deadline_ns() == Option<u64>.Some(540_000_000u64)
+    w.input_with(mut rt, ui.Input.Tick { now_ns: 540_000_000u64 }, draw, on)
+    assert head(rt) == p(13u64, 8u64)
+    assert rt.game.score == 0u64
+    assert w.next_deadline_ns() == Option<u64>.Some(720_000_000u64)
+
+    // Game Over: тик в стену останавливает цикл; Enter рестартует и взводит новый.
+    let wall_snake: Vec<bloodsnake.state.Pos> = []
+    wall_snake.push(p(23u64, 8u64))
+    wall_snake.push(p(22u64, 8u64))
+    wall_snake.push(p(21u64, 8u64))
+    rt.game.snake = wall_snake
+    rt.game.direction = .Right
+    w.input_with(mut rt, ui.Input.Tick { now_ns: 720_000_000u64 }, draw, on)
+    assert rt.game.phase == .GameOver
+    assert w.next_deadline_ns() is .None
+    w.input_with(mut rt, ui.Input.Key { key: ui.KeyIn.Enter }, draw, on)
+    assert rt.game.phase == .Playing
+    assert head(rt) == p(12u64, 8u64)
+    rt.game.food = .None
+    assert w.next_deadline_ns() == Option<u64>.Some(900_000_000u64)
+    w.input_with(mut rt, ui.Input.Tick { now_ns: 900_000_000u64 }, draw, on)
+    assert head(rt) == p(13u64, 8u64)
+    assert w.next_deadline_ns() == Option<u64>.Some(1_080_000_000u64)
+}
