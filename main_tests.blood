@@ -1,0 +1,38 @@
+namespace bloodsnake
+
+test "key names map to labels" {
+    std.test.assert_eq("none", key_name(.None), "—")
+    std.test.assert_eq("up", key_name(.Up), "↑ Up")
+    std.test.assert_eq("space", key_name(.Space), "Space")
+}
+
+test "stale tick generation is ignored" {
+    let s = State { gen: 3u64, armed: true }
+    assert tick_is_current(s, 3u64)
+    assert !tick_is_current(s, 2u64)
+}
+
+test "key arms timer and ticks re-arm it" {
+    let s = State {}
+    let w = ui.Scene.open<Msg>(64, 640.0, 480.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Key { key: ui.KeyIn.Up }, draw, on)
+    assert s.last == .Up
+    assert s.armed
+    assert s.gen == 1u64
+    assert s.ticks == 0u64
+    w.input_with(mut s, .Tick { now_ns: 250_000_000u64 }, draw, on)
+    assert s.ticks == 1u64
+    w.input_with(mut s, .Tick { now_ns: 500_000_000u64 }, draw, on)
+    assert s.ticks == 2u64
+}
+
+test "on emits quit on Escape" {
+    let s = State {}
+    let w = ui.Scene.open<Msg>(64, 640.0, 480.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Key { key: ui.KeyIn.Escape }, draw, on)
+    assert w.quit
+}
