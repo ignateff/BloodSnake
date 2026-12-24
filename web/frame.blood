@@ -10,16 +10,15 @@ fn draw(s: bloodsnake.runtime.Runtime, mut v: ui.View<bloodsnake.runtime.Msg>) {
     bloodsnake.runtime.draw(s, mut v)
 }
 
-/// Обработчик окна без звука: события `pending` забираются и выбрасываются,
-/// чтобы очередь не росла (Web Audio в демо не делаем).
+/// Обработчик окна: звуковые события копятся в `Runtime.pending`, их забирает
+/// экспорт `drain_sound_events` и синтезирует JS через Web Audio API.
+/// FFI AudioToolbox в wasm не попадает (нативный путь звука недостижим из экспортов).
 fn on(
     mut s: bloodsnake.runtime.Runtime,
     move msg: bloodsnake.runtime.Msg,
     move cmds: ui.Cmds<bloodsnake.runtime.Msg>,
 ) -> ui.Cmds<bloodsnake.runtime.Msg> {
-    let out_cmds = bloodsnake.runtime.on(mut s, move msg, move cmds)
-    let _ = bloodsnake.runtime.take_pending(mut s)
-    move out_cmds
+    bloodsnake.runtime.on(mut s, move msg, move cmds)
 }
 
 @export("open_surface")
@@ -28,6 +27,25 @@ pub fn open_surface(width: f32, height: f32, reduced: bool) -> u64 {
         model: bloodsnake.runtime.Runtime.new(123456789u64, 0u64)
         surface: ui.web.Surface.open<bloodsnake.runtime.Msg>(width, height, reduced)
     })
+}
+
+/// Забирает накопленные звуковые события и отдаёт их битовую маску:
+/// бит i соответствует `bloodsnake.sound.event_index` (0..7), очередь очищается.
+/// Коды стабильны и совпадают с `sound.Event`: Eat=0, LevelUp=1, GameOver=2,
+/// Win=3, MenuMove=4, Start=5, Pause=6, Resume=7.
+@export("drain_sound_events")
+pub fn drain_sound_events(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let events = bloodsnake.runtime.take_pending(mut s.model)
+    let mask = 0u32
+    for e in events {
+        let bit = bloodsnake.sound.event_index(e).to_u32()
+        if bit < 32u32 {
+            mask = mask | (1u32 << bit)
+        }
+    }
+    mask
 }
 
 @export("close_surface")

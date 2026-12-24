@@ -62,5 +62,28 @@ done
 install -m 0644 "$cached" "$out/surface.wasm"
 # Stock JS modules of ui.web; host.js and editor.js are not needed by the demo.
 install -m 0644 "$web_pkg/js/"{abi.js,trap.js,window.js,render.js} "$out/"
+# BloodSnake's frame.blood exports drain_sound_events; expose it on the stock
+# loader's returned surface object (the only local change to window.js).
+python3 - "$out/window.js" <<'PY'
+import sys
+path = sys.argv[1]
+with open(path, encoding="utf-8") as f:
+    src = f.read()
+anchor = "\n    edit(now, id, command, anchor, caret, data = '', basis = undefined) {"
+if "soundEvents()" not in src:
+    if src.count(anchor) != 1:
+        raise SystemExit(f"window.js: edit anchor not found exactly once in {path}")
+    method = (
+        "\n    // BloodSnake: drain queued sound events (bitmask, bit i = sound.Event index)."
+        "\n    // Clears the queue; 0 when the surface is closed or the export is missing."
+        "\n    soundEvents() {"
+        "\n      if (dead || typeof e.drain_sound_events !== 'function') return 0"
+        "\n      return e.drain_sound_events(handle) >>> 0"
+        "\n    },"
+    )
+    src = src.replace(anchor, method + anchor, 1)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(src)
+PY
 printf 'web: built %s (%s bytes), copied JS modules from %s\n' \
     "${out#"$root"/}/surface.wasm" "$(wc -c < "$out/surface.wasm" | tr -d ' ')" "${web_pkg#"$stage"/.blood/pkgs/}"

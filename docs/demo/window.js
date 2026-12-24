@@ -193,6 +193,12 @@ export async function openWindow(bytes, width, height, reduced) {
 
   return {
     get dead() { return dead },
+    // BloodSnake: drain queued sound events (bitmask, bit i = sound.Event index).
+    // Clears the queue; 0 when the surface is closed or the export is missing.
+    soundEvents() {
+      if (dead || typeof e.drain_sound_events !== 'function') return 0
+      return e.drain_sound_events(handle) >>> 0
+    },
     edit(now, id, command, anchor, caret, data = '', basis = undefined) {
       const payload = encoder.encode(data)
       if (payload.length > MAX_EDIT_BYTES) return false

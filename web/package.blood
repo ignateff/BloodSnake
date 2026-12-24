@@ -14,6 +14,7 @@ Package {
         "step_surface",
         "edit_surface",
         "read_surface_*",
+        "drain_sound_events",
         "CFURLCreateFromFileSystemRepresentation",
         "AudioServicesCreateSystemSoundID",
         "AudioServicesPlaySystemSound",
