@@ -1,0 +1,106 @@
+/// Чистая игровая модель BloodSnake: поле, змейка, еда, направление, счёт, уровень,
+/// фазы и рекорд сеанса. Модуль не зависит от pkg/ui, системного времени и ГСЧ.
+namespace bloodsnake.state
+
+/// Ширина поля в клетках.
+pub const FIELD_WIDTH: u64 = 24
+/// Высота поля в клетках.
+pub const FIELD_HEIGHT: u64 = 16
+/// Всего клеток поля (24×16).
+pub const FIELD_CELLS: u64 = 384
+
+/// Минимальный интервал между тиками, мс.
+pub const MIN_INTERVAL_MS: u64 = 70
+/// Интервал на первом уровне, мс.
+pub const BASE_INTERVAL_MS: u64 = 180
+/// Шаг ускорения за уровень, мс.
+pub const LEVEL_STEP_MS: u64 = 15
+/// Сколько съеденных клеток еды дают следующий уровень.
+pub const EATS_PER_LEVEL: u64 = 5
+/// Очки за одну съеденную клетку еды.
+pub const FOOD_SCORE: u64 = 10
+/// Длина змейки на старте.
+pub const INITIAL_LENGTH: u64 = 3
+
+/// Позиция клетки поля: (0, 0) — левый верхний угол.
+@derive(Copy, Eq)
+pub struct Pos {
+    pub x: u64
+    pub y: u64
+}
+
+/// Направление движения головы змейки.
+@derive(Copy, Eq)
+pub enum Direction {
+    Up
+    Down
+    Left
+    Right
+}
+
+/// Фаза игры.
+@derive(Copy, Eq)
+pub enum Phase {
+    Menu
+    Playing
+    Paused
+    GameOver
+    Won
+}
+
+/// Клетка лежит внутри поля 24×16.
+pub fn Pos.in_bounds(p: Pos) -> bool {
+    p.x < FIELD_WIDTH && p.y < FIELD_HEIGHT
+}
+
+/// Линейный индекс клетки в поле (по строкам, слева направо).
+pub fn Pos.index(p: Pos) -> u64 {
+    p.y * FIELD_WIDTH + p.x
+}
+
+/// Противоположное направление (разворот на 180°).
+pub fn Direction.opposite(d: Direction) -> Direction {
+    match d {
+        .Up => .Down
+        .Down => .Up
+        .Left => .Right
+        .Right => .Left
+    }
+}
+
+/// Уровень по числу съеденных клеток: 1 + eaten / 5, без потолка.
+pub fn level_for_eaten(eaten: u64) -> u64 {
+    1u64 + eaten / EATS_PER_LEVEL
+}
+
+/// Интервал между тиками для уровня: max(70, 180 − 15×(level−1)) мс.
+pub fn interval_ms(level: u64) -> u64 {
+    let lvl = if level < 1u64 { 1u64 } else { level }
+    if lvl >= 9u64 {
+        MIN_INTERVAL_MS
+    } else {
+        BASE_INTERVAL_MS - LEVEL_STEP_MS * (lvl - 1u64)
+    }
+}
+
+/// Состояние игры целиком.
+pub struct GameState {
+    /// Сегменты змейки; голова — первый элемент, хвост — последний.
+    pub snake: Vec<Pos>
+    /// Текущее направление движения головы.
+    pub direction: Direction = .Right
+    /// Буфер поворота: применяется на ближайшем тике и сбрасывается на нём.
+    pub turn_buffer: Option<Direction> = .None
+    /// Еда на поле; None в меню и после победы.
+    pub food: Option<Pos> = .None
+    /// Очки текущей игры.
+    pub score: u64 = 0
+    /// Сколько клеток еды съедено в текущей игре.
+    pub eaten: u64 = 0
+    /// Уровень текущей игры.
+    pub level: u64 = 1
+    /// Рекорд сеанса приложения (живёт между играми).
+    pub high_score: u64 = 0
+    /// Текущая фаза игры.
+    pub phase: Phase = .Menu
+}

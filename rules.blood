@@ -1,0 +1,299 @@
+/// Правила BloodSnake: старт, рестарт, поворот, тик, столкновения, победа и фазы.
+/// Модуль не зависит от pkg/ui, системного времени и ГСЧ: выбор клетки для еды
+/// передаётся снаружи как food_pick (индекс свободной клетки, полученный из RNG).
+namespace bloodsnake.rules
+
+/// Змейка на старте: голова (12, 8), тело (11, 8) и (10, 8).
+priv fn initial_snake() -> Vec<bloodsnake.state.Pos> {
+    let snake: Vec<bloodsnake.state.Pos> = Vec.with_capacity(bloodsnake.state.INITIAL_LENGTH)
+    snake.push(bloodsnake.state.Pos { x: 12u64, y: 8u64 })
+    snake.push(bloodsnake.state.Pos { x: 11u64, y: 8u64 })
+    snake.push(bloodsnake.state.Pos { x: 10u64, y: 8u64 })
+    snake
+}
+
+/// Сколько свободных клеток на поле (не занятых змейкой).
+pub fn free_cells(s: bloodsnake.state.GameState) -> u64 {
+    if s.snake.len() >= bloodsnake.state.FIELD_CELLS {
+        0u64
+    } else {
+        bloodsnake.state.FIELD_CELLS - s.snake.len()
+    }
+}
+
+/// Выбирает свободную клетку для еды по индексу `pick` (равномерно, если снаружи
+/// передан равномерный `pick < free_cells(s)`; для тестов детерминированно).
+pub fn spawn_food(s: bloodsnake.state.GameState, pick: u64) -> Option<bloodsnake.state.Pos> {
+    let free = free_cells(s)
+    if free == 0u64 {
+        return .None
+    }
+    let target = pick % free
+    let used: Vec<bool> = Vec.filled(bloodsnake.state.FIELD_CELLS, false)
+    for seg in s.snake {
+        used.set(seg.index(), true) ?? ()
+    }
+    let seen = 0u64
+    for y in 0..bloodsnake.state.FIELD_HEIGHT {
+        for x in 0..bloodsnake.state.FIELD_WIDTH {
+            let taken = used.get_cloned(y * bloodsnake.state.FIELD_WIDTH + x) ?? true
+            if !taken {
+                if seen == target {
+                    return .Some(bloodsnake.state.Pos { x: x, y: y })
+                }
+                seen += 1u64
+            }
+        }
+    }
+    .None
+}
+
+/// Есть ли клетка `p` среди сегментов змейки.
+pub fn snake_contains(s: bloodsnake.state.GameState, p: bloodsnake.state.Pos) -> bool {
+    for seg in s.snake {
+        if seg == p {
+            return true
+        }
+    }
+    false
+}
+
+/// Инвариант змейки: сегменты непусты, внутри поля и не повторяются.
+pub fn snake_valid(s: bloodsnake.state.GameState) -> bool {
+    if s.snake.len() == 0u64 || s.snake.len() > bloodsnake.state.FIELD_CELLS {
+        return false
+    }
+    let used: Vec<bool> = Vec.filled(bloodsnake.state.FIELD_CELLS, false)
+    for seg in s.snake {
+        if !seg.in_bounds() {
+            return false
+        }
+        let idx = seg.index()
+        if used.get_cloned(idx) ?? true {
+            return false
+        }
+        used.set(idx, true) ?? ()
+    }
+    true
+}
+
+/// Все инварианты живого состояния: уникальность/границы змейки, еда не на теле,
+/// согласованность счёта, длины, съеденного и уровня.
+pub fn invariants_hold(s: bloodsnake.state.GameState) -> bool {
+    if !snake_valid(s) {
+        return false
+    }
+    if s.level != bloodsnake.state.level_for_eaten(s.eaten) {
+        return false
+    }
+    if s.score != s.eaten * bloodsnake.state.FOOD_SCORE {
+        return false
+    }
+    if s.snake.len() != s.eaten + bloodsnake.state.INITIAL_LENGTH {
+        return false
+    }
+    match s.food {
+        .Some(f) => {
+            if !f.in_bounds() {
+                return false
+            }
+            if snake_contains(s, f) {
+                return false
+            }
+        }
+        .None => {}
+    }
+    true
+}
+
+/// Начальное состояние сеанса: фаза Menu, стартовая змейка, еда по `food_pick`,
+/// рекорд сеанса `high_score`.
+pub fn initial(high_score: u64, food_pick: u64) -> bloodsnake.state.GameState {
+    let s = bloodsnake.state.GameState {
+        snake: initial_snake(),
+        high_score: high_score,
+    }
+    let food = spawn_food(s, food_pick)
+    s.food = food
+    s
+}
+
+priv fn reset_board(mut s: bloodsnake.state.GameState, food_pick: u64) {
+    s.snake = initial_snake()
+    s.direction = .Right
+    s.turn_buffer = .None
+    s.score = 0u64
+    s.eaten = 0u64
+    s.level = 1u64
+    let food = spawn_food(s, food_pick)
+    s.food = food
+}
+
+/// Начинает игру из любой фазы: стартовые данные, еда по `food_pick`, фаза Playing.
+/// Рекорд сеанса сохраняется.
+pub fn start(mut s: bloodsnake.state.GameState, food_pick: u64) {
+    reset_board(mut s, food_pick)
+    s.phase = .Playing
+}
+
+/// Перезапуск: очищает старые данные игры и сохраняет рекорд сеанса.
+pub fn restart(mut s: bloodsnake.state.GameState, food_pick: u64) {
+    start(mut s, food_pick)
+}
+
+/// Возврат в меню: стартовые данные и фаза Menu, рекорд сеанса сохраняется.
+pub fn to_menu(mut s: bloodsnake.state.GameState, food_pick: u64) {
+    reset_board(mut s, food_pick)
+    s.phase = .Menu
+}
+
+/// Запоминает первый допустимый поворот до тика. Разворот на 180° и вторая
+/// команда в том же тике игнорируются; буфер сбрасывается на тике.
+pub fn turn(mut s: bloodsnake.state.GameState, direction: bloodsnake.state.Direction) {
+    if s.phase != .Playing {
+        return
+    }
+    if s.turn_buffer is .Some(_) {
+        return
+    }
+    if direction == s.direction || direction == s.direction.opposite() {
+        return
+    }
+    s.turn_buffer = .Some(direction)
+}
+
+/// Пауза: Playing -> Paused; игровые данные не меняются.
+pub fn pause(mut s: bloodsnake.state.GameState) {
+    if s.phase == .Playing {
+        s.phase = .Paused
+    }
+}
+
+/// Продолжение: Paused -> Playing; игровые данные не меняются.
+pub fn resume(mut s: bloodsnake.state.GameState) {
+    if s.phase == .Paused {
+        s.phase = .Playing
+    }
+}
+
+/// Переключает паузу только в фазах Playing/Paused.
+pub fn toggle_pause(mut s: bloodsnake.state.GameState) {
+    if s.phase == .Playing {
+        s.phase = .Paused
+    } else if s.phase == .Paused {
+        s.phase = .Playing
+    }
+}
+
+priv fn next_cell(head: bloodsnake.state.Pos, d: bloodsnake.state.Direction) -> Option<bloodsnake.state.Pos> {
+    match d {
+        .Up => {
+            if head.y == 0u64 {
+                .None
+            } else {
+                .Some(bloodsnake.state.Pos { x: head.x, y: head.y - 1u64 })
+            }
+        }
+        .Down => {
+            if head.y + 1u64 >= bloodsnake.state.FIELD_HEIGHT {
+                .None
+            } else {
+                .Some(bloodsnake.state.Pos { x: head.x, y: head.y + 1u64 })
+            }
+        }
+        .Left => {
+            if head.x == 0u64 {
+                .None
+            } else {
+                .Some(bloodsnake.state.Pos { x: head.x - 1u64, y: head.y })
+            }
+        }
+        .Right => {
+            if head.x + 1u64 >= bloodsnake.state.FIELD_WIDTH {
+                .None
+            } else {
+                .Some(bloodsnake.state.Pos { x: head.x + 1u64, y: head.y })
+            }
+        }
+    }
+}
+
+priv fn update_high_score(mut s: bloodsnake.state.GameState) {
+    if s.score > s.high_score {
+        s.high_score = s.score
+    }
+}
+
+priv fn end_game(mut s: bloodsnake.state.GameState) {
+    s.phase = .GameOver
+    update_high_score(mut s)
+}
+
+/// Один тик в фазе Playing: применяет буфер поворота, двигает змейку, ест,
+/// растит счёт/уровень, спавнит новую еду или завершает игру.
+/// `food_pick` используется только при появлении новой еды.
+pub fn tick(mut s: bloodsnake.state.GameState, food_pick: u64) {
+    if s.phase != .Playing {
+        return
+    }
+    match s.turn_buffer {
+        .Some(d) => {
+            s.turn_buffer = .None
+            if d != s.direction && d != s.direction.opposite() {
+                s.direction = d
+            }
+        }
+        .None => {}
+    }
+    let head = match s.snake.get_cloned(0u64) {
+        .Some(h) => h,
+        .None => {
+            end_game(mut s)
+            return
+        }
+    }
+    let next = match next_cell(head, s.direction) {
+        .Some(p) => p,
+        .None => {
+            end_game(mut s)
+            return
+        }
+    }
+    let growing = match s.food {
+        .Some(f) => f == next,
+        .None => false,
+    }
+    let tail = s.snake.get_cloned(s.snake.len() - 1u64) ?? head
+    let collision = false
+    for seg in s.snake {
+        if seg == next && (growing || seg != tail) {
+            collision = true
+        }
+    }
+    if collision {
+        end_game(mut s)
+        return
+    }
+    let fresh: Vec<bloodsnake.state.Pos> = Vec.with_capacity(s.snake.len() + 1u64)
+    fresh.push(next)
+    for seg in s.snake {
+        fresh.push(seg)
+    }
+    if !growing {
+        fresh.truncate(s.snake.len())
+    }
+    s.snake = fresh
+    if growing {
+        s.score += bloodsnake.state.FOOD_SCORE
+        s.eaten += 1u64
+        s.level = bloodsnake.state.level_for_eaten(s.eaten)
+        if s.snake.len() >= bloodsnake.state.FIELD_CELLS {
+            s.food = .None
+            s.phase = .Won
+            update_high_score(mut s)
+        } else {
+            let next_food = spawn_food(s, food_pick)
+            s.food = next_food
+        }
+    }
+}
