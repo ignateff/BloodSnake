@@ -23,6 +23,14 @@ pub struct Token {
     pub epoch: u64
 }
 
+/// Исход нажатия Enter: старт/рестарт с токеном, выход по QUIT или игнорирование.
+@derive(Copy, Eq)
+pub enum ConfirmResult {
+    Ignore
+    Started { tok: Token }
+    Quit
+}
+
 /// Состояние runtime: чистая игра, ГСЧ для выбора еды и in-flight токен таймера.
 pub struct Runtime {
     pub game: bloodsnake.state.GameState
@@ -66,20 +74,26 @@ priv fn stop_chain(mut rt: Runtime) {
     rt.in_flight = .None
 }
 
-/// Enter: старт из Menu, рестарт из GameOver/Won; в Playing/Paused игнорируется.
-pub fn confirm(mut rt: Runtime) -> Option<Token> {
+/// Enter: в Menu подтверждает выбранный пункт (START стартует, QUIT выходит),
+/// в GameOver/Won рестартует, в Playing/Paused игнорируется.
+pub fn confirm(mut rt: Runtime) -> ConfirmResult {
     match rt.game.phase {
         .Menu => {
-            let pick = rt.rng.next()
-            bloodsnake.rules.start(mut rt.game, pick)
-            .Some(arm_new_chain(mut rt))
+            match rt.game.menu {
+                .Start => {
+                    let pick = rt.rng.next()
+                    bloodsnake.rules.start(mut rt.game, pick)
+                    .Started { tok: arm_new_chain(mut rt) }
+                }
+                .Quit => .Quit,
+            }
         }
         .GameOver | .Won => {
             let pick = rt.rng.next()
             bloodsnake.rules.restart(mut rt.game, pick)
-            .Some(arm_new_chain(mut rt))
+            .Started { tok: arm_new_chain(mut rt) }
         }
-        .Playing | .Paused => .None,
+        .Playing | .Paused => .Ignore,
     }
 }
 
@@ -111,9 +125,13 @@ pub fn escape(mut rt: Runtime) -> bool {
     false
 }
 
-/// Стрелка/WASD: правила сами принимают поворот только в Playing и хранят первый
-/// допустимый поворот до тика, сбрасывая буфер на тике.
+/// Стрелка/WASD: в Menu переключает пункт START/QUIT; в Playing правила принимают
+/// первый допустимый поворот до тика; в Paused/GameOver/Won ввод игнорируется.
 pub fn direction(mut rt: Runtime, d: bloodsnake.state.Direction) {
+    if rt.game.phase == .Menu {
+        bloodsnake.rules.menu_toggle(mut rt.game)
+        return
+    }
     bloodsnake.rules.turn(mut rt.game, d)
 }
 
@@ -176,8 +194,11 @@ pub fn on(mut rt: Runtime, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
         .Right => direction(mut rt, .Right)
         .Confirm => {
             match confirm(mut rt) {
-                .Some(tok) => schedule(mut cmds, rt, tok)
-                .None => {}
+                .Started { tok } => schedule(mut cmds, rt, tok)
+                .Quit => {
+                    cmds.quit()
+                }
+                .Ignore => {}
             }
         }
         .Pause => {

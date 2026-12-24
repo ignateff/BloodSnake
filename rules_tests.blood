@@ -600,3 +600,27 @@ test "property: spawn_food is deterministic and never lands on the snake" (seed:
         assert !snake_contains(s, a)
     }
 }
+
+
+test "unit: menu toggles START/QUIT only in Menu and resets to START on to_menu" {
+    let s = initial(0u64, 0u64)
+    assert s.phase == .Menu && s.menu == .Start
+    menu_toggle(mut s)
+    assert s.menu == .Quit
+    menu_toggle(mut s)
+    assert s.menu == .Start
+
+    start(mut s, 0u64)
+    assert s.phase == .Playing
+    menu_toggle(mut s)
+    assert s.menu == .Start
+    menu_toggle(mut s)
+    assert s.menu == .Start
+
+    to_menu(mut s, 0u64)
+    assert s.phase == .Menu && s.menu == .Start
+    menu_toggle(mut s)
+    assert s.menu == .Quit
+    to_menu(mut s, 3u64)
+    assert s.phase == .Menu && s.menu == .Start
+}

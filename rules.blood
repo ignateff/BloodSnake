@@ -141,10 +141,22 @@ pub fn restart(mut s: bloodsnake.state.GameState, food_pick: u64) {
     start(mut s, food_pick)
 }
 
-/// Возврат в меню: стартовые данные и фаза Menu, рекорд сеанса сохраняется.
+/// Возврат в меню: стартовые данные, выбран START и фаза Menu; рекорд сеанса сохраняется.
 pub fn to_menu(mut s: bloodsnake.state.GameState, food_pick: u64) {
     reset_board(mut s, food_pick)
+    s.menu = .Start
     s.phase = .Menu
+}
+
+/// Переключает выбранный пункт меню START/QUIT по кругу; вне Menu ничего не меняет.
+pub fn menu_toggle(mut s: bloodsnake.state.GameState) {
+    if s.phase != .Menu {
+        return
+    }
+    s.menu = match s.menu {
+        .Start => .Quit
+        .Quit => .Start
+    }
 }
 
 /// Запоминает первый допустимый поворот до тика. Разворот на 180° и вторая

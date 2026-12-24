@@ -131,7 +131,13 @@ test "view canvas layers stay within pkg/ui limits for a 384-cell snake" {
     let full = full_snake_state()
     let base_ctx = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, view.FIELD_W, view.FIELD_H), 0u64)
     view.paint_field_base(mut base_ctx)
-    assert base_ctx.tri_len() == 10u64 && base_ctx.len() == 38u64
+    // 10 треугольников (фон + стены); 38 прежних штрихов + 95 CRT-полос = 133 <= 256.
+    assert view.CRT_STEP_PX == 4.0
+    assert view.crt_line_count() == 95u64
+    assert base_ctx.tri_len() == 10u64
+    assert base_ctx.len() == 38u64 + view.crt_line_count()
+    assert base_ctx.len() <= ui.canvas.CTX_STROKES
+    assert base_ctx.tri_len() <= ui.canvas.CTX_TRIS
 
     let food_ctx = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, view.FIELD_W, view.FIELD_H), 0u64)
     view.paint_food(mut food_ctx, Option<bloodsnake.state.Pos>.Some(bloodsnake.state.Pos { x: 5u64, y: 6u64 }))
@@ -187,21 +193,94 @@ priv fn check_phase_overlay(ph: bloodsnake.state.Phase) {
     assert or.x >= fr.x && or.y >= fr.y
     assert or.x + or.w <= fr.x + fr.w + 0.01
     assert or.y + or.h <= fr.y + fr.h + 0.01
-    assert w.rect_of(overlay.child("overlay-title")) is .Some(_)
-    assert w.rect_of(overlay.child("overlay-hint")) is .Some(_)
+    let panel = overlay.child("overlay-panel")
+    let .Some(pr) = w.rect_of(panel) else { assert false; return }
+    assert pr.x >= fr.x && pr.y >= fr.y
+    assert pr.x + pr.w <= fr.x + fr.w + 0.01
+    assert pr.y + pr.h <= fr.y + fr.h + 0.01
+    assert w.rect_of(panel.child("overlay-title")) is .Some(_)
+    assert w.rect_of(panel.child("overlay-hint")) is .Some(_)
+    if ph == .Menu {
+        assert w.rect_of(panel.child("menu-start")) is .Some(_)
+        assert w.rect_of(panel.child("menu-quit")) is .Some(_)
+        assert w.rect_of(panel.child("menu-high")) is .Some(_)
+        assert w.rect_of(panel.child("menu-start").child("start-marker")) is .Some(_)
+        assert w.rect_of(panel.child("menu-quit").child("quit-marker")) is .Some(_)
+    }
+    if ph == .GameOver || ph == .Won {
+        assert w.rect_of(panel.child("overlay-score")) is .Some(_)
+        assert w.rect_of(panel.child("overlay-high")) is .Some(_)
+    }
 }
 
 test "view shows phase overlays with hints for Menu, Paused, GameOver and Won" {
-    assert view.phase_title(.Menu) == "PRESS ENTER TO START"
+    assert view.phase_title(.Menu) == "BLOODSNAKE"
     assert view.phase_title(.Playing) == ""
     assert view.phase_title(.Paused) == "PAUSED"
     assert view.phase_title(.GameOver) == "GAME OVER"
-    assert view.phase_title(.Won) == "YOU WIN"
+    assert view.phase_title(.Won) == "YOU WIN!"
+    assert view.phase_hint(.Menu) == "ARROWS / WASD - SELECT   ENTER - CONFIRM   ESC - QUIT"
     assert view.phase_hint(.Paused) == "SPACE - RESUME   ESC - MENU"
     assert view.phase_hint(.GameOver) == "ENTER - RESTART   ESC - MENU"
+    assert view.phase_hint(.Won) == "ENTER - RESTART   ESC - MENU"
+    assert view.menu_marker(true) == ">"
+    assert view.menu_marker(false) == " "
+    assert view.menu_item_label(.Start) == "START"
+    assert view.menu_item_label(.Quit) == "QUIT"
     check_phase_overlay(.Playing)
     check_phase_overlay(.Menu)
     check_phase_overlay(.Paused)
     check_phase_overlay(.GameOver)
     check_phase_overlay(.Won)
 }
+
+test "view menu shows START/QUIT selection marker, high score and control hint" {
+    for choice in [bloodsnake.state.MenuItem.Start, bloodsnake.state.MenuItem.Quit] {
+        let s = bloodsnake.rules.initial(340u64, 5u64)
+        s.phase = .Menu
+        s.menu = choice
+        let before = snapshot(s)
+        let w = ui.Scene.open<bloodsnake.runtime.Msg>(64, view.WINDOW_W, view.WINDOW_H)
+        w.prefer(.Instant)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_game)
+        assert same_snapshot(before, snapshot(s))
+        assert no_canvas_overflow(w)
+        let panel = ui.Id.root().child("root").child("board").child("field").child("overlay").child("overlay-panel")
+        let .Some(mr) = w.rect_of(panel.child("menu-high")) else { assert false; continue }
+        assert mr.w > 0.0 && mr.h > 0.0
+        let .Some(sr) = w.rect_of(panel.child("menu-start")) else { assert false; continue }
+        let .Some(qr) = w.rect_of(panel.child("menu-quit")) else { assert false; continue }
+        assert sr.y + sr.h <= qr.y + 0.01
+        let .Some(hr) = w.rect_of(panel.child("overlay-hint")) else { assert false; continue }
+        assert qr.y + qr.h <= hr.y + 0.01
+    }
+    assert view.high_score_text(340u64) == "HIGH SCORE 340"
+    assert view.score_text(120u64) == "SCORE 120"
+}
+
+test "view panel and Game Over overlay stay within limits for live score, high score and level" {
+    let s = bloodsnake.rules.initial(340u64, 5u64)
+    s.phase = .GameOver
+    s.score = 120u64
+    s.eaten = 12u64
+    s.level = bloodsnake.state.level_for_eaten(12u64)
+    s.high_score = 340u64
+    let before = snapshot(s)
+    let w = ui.Scene.open<bloodsnake.runtime.Msg>(64, view.WINDOW_W, view.WINDOW_H)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_game)
+    assert same_snapshot(before, snapshot(s))
+    assert no_canvas_overflow(w)
+    let root = ui.Id.root().child("root")
+    let panel = root.child("panel")
+    assert w.rect_of(panel.child("title")) is .Some(_)
+    assert w.rect_of(panel.child("stat-score").child("score-value")) is .Some(_)
+    assert w.rect_of(panel.child("stat-high").child("high-value")) is .Some(_)
+    assert w.rect_of(panel.child("stat-level").child("level-value")) is .Some(_)
+    let op = root.child("board").child("field").child("overlay").child("overlay-panel")
+    assert w.rect_of(op.child("overlay-score")) is .Some(_)
+    assert w.rect_of(op.child("overlay-high")) is .Some(_)
+}
+

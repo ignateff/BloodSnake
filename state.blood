@@ -48,6 +48,13 @@ pub enum Phase {
     Won
 }
 
+/// Пункт стартового меню.
+@derive(Copy, Eq)
+pub enum MenuItem {
+    Start
+    Quit
+}
+
 /// Клетка лежит внутри поля 24×16.
 pub fn Pos.in_bounds(p: Pos) -> bool {
     p.x < FIELD_WIDTH && p.y < FIELD_HEIGHT
@@ -103,4 +110,6 @@ pub struct GameState {
     pub high_score: u64 = 0
     /// Текущая фаза игры.
     pub phase: Phase = .Menu
+    /// Выбранный пункт меню (имеет смысл в фазе Menu).
+    pub menu: MenuItem = .Start
 }

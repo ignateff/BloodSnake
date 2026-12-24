@@ -24,12 +24,24 @@ pub const SNAKE_BANDS: u64 = 8
 pub const SNAKE_BAND_CELLS: u64 = 48
 /// Толщина стен по краям поля.
 pub const WALL_PX: f32 = 2.0
+/// Шаг горизонтальных CRT-полос фона, px (полосы рисуются каждые 4 px).
+pub const CRT_STEP_PX: f32 = 4.0
 
 /// CGA-палитра BloodSnake: ровно четыре цвета.
 pub fn cga_black() -> ui.Color { ui.Color.srgb(0u8, 0u8, 0u8, 1.0) }
 pub fn cga_cyan() -> ui.Color { ui.Color.srgb(85u8, 255u8, 255u8, 1.0) }
 pub fn cga_magenta() -> ui.Color { ui.Color.srgb(255u8, 85u8, 255u8, 1.0) }
 pub fn cga_white() -> ui.Color { ui.Color.srgb(255u8, 255u8, 255u8, 1.0) }
+
+/// Сколько горизонтальных CRT-полос помещается в поле (каждые 4 px, не на границе).
+pub fn crt_line_count() -> u64 {
+    (FIELD_H / CRT_STEP_PX).to_u64() - 1u64
+}
+
+/// Полупрозрачный голубой штрих CRT-полосы: оттенок CGA-циана, не мешает сетке и тексту.
+pub fn crt_scanline() -> ui.Color {
+    ui.Color.srgb(85u8, 255u8, 255u8, 0.08)
+}
 
 /// Заливает прямоугольник двумя треугольниками в одном цвете.
 fn fill_rect(mut c: ui.canvas.Ctx, x: f32, y: f32, w: f32, h: f32, ink: ui.Color) {
@@ -41,10 +53,16 @@ fn fill_rect(mut c: ui.canvas.Ctx, x: f32, y: f32, w: f32, h: f32, ink: ui.Color
     c.tri_solid(ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(x1, y1), ui.canvas.Pt.new(x0, y1), ink, 0u32)
 }
 
-/// Фон поля, сетка клеток (1 px, пурпурный) и стены по периметру (голубой).
-/// Треугольников: 2 (фон) + 8 (стены) = 10; штрихов: 23 + 15 = 38.
+/// Фон поля, лёгкие CRT-полосы (1 px каждые 4 px), сетка клеток (1 px, пурпурный)
+/// и стены по периметру (голубой).
+/// Треугольников: 2 (фон) + 8 (стены) = 10; штрихов: 95 (CRT) + 23 + 15 = 133 <= 256.
 pub fn paint_field_base(mut c: ui.canvas.Ctx) {
     fill_rect(mut c, 0.0, 0.0, FIELD_W, FIELD_H, cga_black())
+    let scan = ui.canvas.StrokeStyle.plain(crt_scanline())
+    for i in 1u64..(crt_line_count() + 1u64) {
+        let y = i.to_f32() * CRT_STEP_PX
+        c.line(ui.canvas.Pt.new(0.0, y), ui.canvas.Pt.new(FIELD_W, y), scan)
+    }
     let grid = ui.canvas.StrokeStyle.plain(cga_magenta())
     for i in 1u64..bloodsnake.state.FIELD_WIDTH {
         let x = i.to_f32() * CELL_PX
@@ -155,23 +173,46 @@ pub fn paint_food(mut c: ui.canvas.Ctx, food: Option<bloodsnake.state.Pos>) {
 /// Заголовок оверлея фазы; для Playing пустой (оверлей не рисуется).
 pub fn phase_title(phase: bloodsnake.state.Phase) -> str {
     match phase {
-        .Menu => "PRESS ENTER TO START"
+        .Menu => "BLOODSNAKE"
         .Playing => ""
         .Paused => "PAUSED"
         .GameOver => "GAME OVER"
-        .Won => "YOU WIN"
+        .Won => "YOU WIN!"
     }
 }
 
-/// Подсказка управления для фазы.
+/// Подсказка управления для фазы (только реальные клавиши runtime).
 pub fn phase_hint(phase: bloodsnake.state.Phase) -> str {
     match phase {
-        .Menu => "WASD / ARROWS - MOVE   SPACE - PAUSE   ESC - QUIT"
+        .Menu => "ARROWS / WASD - SELECT   ENTER - CONFIRM   ESC - QUIT"
         .Playing => ""
         .Paused => "SPACE - RESUME   ESC - MENU"
         .GameOver => "ENTER - RESTART   ESC - MENU"
         .Won => "ENTER - RESTART   ESC - MENU"
     }
+}
+
+/// Стрелка-маркер выбранного пункта меню.
+pub fn menu_marker(selected: bool) -> str {
+    if selected { ">" } else { " " }
+}
+
+/// Надпись пункта меню.
+pub fn menu_item_label(item: bloodsnake.state.MenuItem) -> str {
+    match item {
+        .Start => "START"
+        .Quit => "QUIT"
+    }
+}
+
+/// Надпись итогового счёта для оверлеев.
+pub fn score_text(score: u64) -> str {
+    "SCORE ${score}"
+}
+
+/// Надпись рекорда сеанса для меню и оверлеев.
+pub fn high_score_text(high_score: u64) -> str {
+    "HIGH SCORE ${high_score}"
 }
 
 /// Рисует сцену состояния `s` в окне 640×480, не изменяя `s`.
@@ -210,9 +251,59 @@ pub fn draw<Msg>(s: bloodsnake.state.GameState, mut v: ui.View<Msg>, move escape
         bg: .Some(black)
         pad: ui.Insets.all(6.0)
     })
+    let menu_title_st = v.style(ui.Style {
+        font: ui.Font.sized(40.0, ui.FACE_MONO)
+        color: .Some(cga_magenta())
+        bg: .Some(black)
+        pad: ui.Insets.all(4.0)
+    })
+    let overlay_panel_st = v.style(ui.Style {
+        bg: .Some(black)
+        border_w: 2.0
+        border: .Some(cga_cyan())
+        pad: ui.Insets.all(22.0)
+    })
+    let overlay_stat_st = v.style(ui.Style {
+        font: ui.Font.sized(18.0, ui.FACE_MONO)
+        color: .Some(cga_white())
+        bg: .Some(black)
+        pad: ui.Insets.all(3.0)
+    })
+    let overlay_high_st = v.style(ui.Style {
+        font: ui.Font.sized(18.0, ui.FACE_MONO)
+        color: .Some(cga_cyan())
+        bg: .Some(black)
+        pad: ui.Insets.all(3.0)
+    })
     let overlay_hint_st = v.style(ui.Style {
         font: ui.Font.sized(13.0, ui.FACE_MONO)
         color: .Some(cga_cyan())
+        bg: .Some(black)
+        pad: ui.Insets.all(4.0)
+    })
+    let menu_item_st = v.style(ui.Style {
+        font: ui.Font.sized(20.0, ui.FACE_MONO)
+        color: .Some(cga_white())
+    })
+    let menu_selected_st = v.style(ui.Style {
+        font: ui.Font.sized(20.0, ui.FACE_MONO)
+        color: .Some(cga_black())
+    })
+    let menu_row_st = v.style(ui.Style {
+        bg: .Some(black)
+        border_w: 1.0
+        border: .Some(black)
+        pad: ui.Insets { left: 12.0, right: 16.0, top: 4.0, bottom: 4.0 }
+    })
+    let menu_selected_row_st = v.style(ui.Style {
+        bg: .Some(cga_cyan())
+        border_w: 1.0
+        border: .Some(cga_white())
+        pad: ui.Insets { left: 12.0, right: 16.0, top: 4.0, bottom: 4.0 }
+    })
+    let menu_high_st = v.style(ui.Style {
+        font: ui.Font.sized(15.0, ui.FACE_MONO)
+        color: .Some(cga_magenta())
         bg: .Some(black)
         pad: ui.Insets.all(4.0)
     })
@@ -239,19 +330,50 @@ pub fn draw<Msg>(s: bloodsnake.state.GameState, mut v: ui.View<Msg>, move escape
         v.row("board", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: board_st }) { mut v =>
             v.stack("field", ui.Box { w: .Fixed { pt: FIELD_W }, h: .Fixed { pt: FIELD_H } }) { mut v =>
                 v.canvas("field-base", size, |mut c, _| paint_field_base(mut c))
-                for band in 0u64..SNAKE_BANDS {
-                    let key = "snake-band-${band}"
-                    v.canvas(key, size, |mut c, _| paint_snake_band(mut c, s, band))
+                if s.phase != .Menu {
+                    for band in 0u64..SNAKE_BANDS {
+                        let key = "snake-band-${band}"
+                        v.canvas(key, size, |mut c, _| paint_snake_band(mut c, s, band))
+                    }
+                    v.canvas("food", size, |mut c, _| paint_food(mut c, s.food))
                 }
-                v.canvas("food", size, |mut c, _| paint_food(mut c, s.food))
                 if s.phase != .Playing {
                     let title = phase_title(s.phase)
                     let hint = phase_hint(s.phase)
                     v.col("overlay", ui.Box {
-                        w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 14.0,
+                        w: .Fill, h: .Fill, align: .Center, justify: .Center,
                     }) { mut v =>
-                        v.text("overlay-title", title, overlay_title_st)
-                        v.text("overlay-hint", hint, overlay_hint_st)
+                        v.col("overlay-panel", ui.Box {
+                            w: .Hug, h: .Hug, align: .Center, gap: 12.0, style: overlay_panel_st,
+                        }) { mut v =>
+                            if s.phase == .Menu {
+                                v.text("overlay-title", title, menu_title_st)
+                                let start_style = if s.menu == .Start { menu_selected_st } else { menu_item_st }
+                                let quit_style = if s.menu == .Quit { menu_selected_st } else { menu_item_st }
+                                let start_row_st = if s.menu == .Start { menu_selected_row_st } else { menu_row_st }
+                                let quit_row_st = if s.menu == .Quit { menu_selected_row_st } else { menu_row_st }
+                                v.row("menu-start", ui.Box {
+                                    w: .Hug, h: .Hug, align: .Center, gap: 4.0, style: start_row_st,
+                                }) { mut v =>
+                                    v.text("start-marker", menu_marker(s.menu == .Start), start_style)
+                                    v.text("start-label", menu_item_label(.Start), start_style)
+                                }
+                                v.row("menu-quit", ui.Box {
+                                    w: .Hug, h: .Hug, align: .Center, gap: 4.0, style: quit_row_st,
+                                }) { mut v =>
+                                    v.text("quit-marker", menu_marker(s.menu == .Quit), quit_style)
+                                    v.text("quit-label", menu_item_label(.Quit), quit_style)
+                                }
+                                v.text("menu-high", high_score_text(s.high_score), menu_high_st)
+                            } else {
+                                v.text("overlay-title", title, overlay_title_st)
+                                if s.phase == .GameOver || s.phase == .Won {
+                                    v.text("overlay-score", score_text(s.score), overlay_stat_st)
+                                    v.text("overlay-high", high_score_text(s.high_score), overlay_high_st)
+                                }
+                            }
+                            v.text("overlay-hint", hint, overlay_hint_st)
+                        }
                     }
                 }
             }
