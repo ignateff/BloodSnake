@@ -371,6 +371,102 @@
   }
   .shot figcaption b { color: var(--white); font-weight: 700; }
 
+  /* ── Lightbox скриншотов ──────────────────────────────────── */
+  html.lightbox-open, html.lightbox-open body { overflow: hidden; }
+  .lightbox[hidden] { display: none; }
+  .lightbox {
+    position: fixed;
+    inset: 0;
+    z-index: 10000;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    padding: 64px 16px 16px;
+    background: rgba(0, 0, 0, .88);
+    color: var(--white);
+  }
+  .lightbox__figure {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    max-width: 1040px;
+    min-height: 0;
+    margin: 0;
+  }
+  .lightbox__img {
+    display: block;
+    /* Все скриншоты 640×480 (4:3): ширина ограничена и вьюпортом, и высотой. */
+    width: min(100%, 1040px, calc(133.33vh - 266.67px));
+    width: min(100%, 1040px, calc(133.33dvh - 266.67px));
+    height: auto;
+    max-width: 100%;
+    max-height: calc(100vh - 200px);
+    max-height: calc(100dvh - 200px);
+    object-fit: contain;
+    border: 2px solid var(--cyan);
+    background: #000;
+    image-rendering: pixelated;
+    box-shadow: 0 0 0 4px #000, 0 0 0 6px var(--cyan-dim);
+  }
+  .lightbox__caption {
+    max-width: 70ch;
+    color: var(--dim);
+    font-size: 14px;
+    line-height: 1.5;
+    text-align: center;
+  }
+  .lightbox__controls {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 18px;
+    min-height: 48px;
+  }
+  .lightbox__nav,
+  .lightbox__close {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 48px;
+    height: 48px;
+    padding: 0;
+    border: 2px solid var(--cyan-dim);
+    background: #000;
+    color: var(--cyan);
+    font: inherit;
+    font-size: 30px;
+    line-height: 1;
+    cursor: pointer;
+    touch-action: manipulation;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .lightbox__nav:hover,
+  .lightbox__nav:focus-visible,
+  .lightbox__close:hover,
+  .lightbox__close:focus-visible {
+    border-color: var(--magenta);
+    color: var(--magenta);
+    background: #0a050a;
+  }
+  .lightbox__close {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+  }
+  .lightbox__counter {
+    min-width: 4.5em;
+    margin: 0;
+    color: var(--magenta);
+    font-size: 14px;
+    letter-spacing: .08em;
+    text-align: center;
+  }
+
   /* ── Ссылки ───────────────────────────────────────────────── */
   .links {
     display: grid;
@@ -434,6 +530,11 @@
     table { font-size: 14px; }
     th, td { padding: 8px 9px; }
     .btn { width: 100%; text-align: center; }
+    .lightbox { padding: 60px 10px 14px; gap: 10px; }
+    .lightbox__figure { gap: 8px; }
+    .lightbox__caption { font-size: 13px; line-height: 1.45; }
+    .lightbox__controls { gap: 22px; }
+    .lightbox__close { top: 8px; right: 8px; }
   }
 </style>
 </head>
@@ -602,22 +703,22 @@
 
   <section id="screenshots" aria-labelledby="screenshots-title">
     <h2 id="screenshots-title">Скриншоты нативной версии</h2>
-    <p class="section-note">Сняты с реального окна 640×480 на Blood 0.0.22. Нажмите на изображение, чтобы открыть оригинал.</p>
+    <p class="section-note">Сняты с реального окна 640×480 на Blood 0.0.22. Нажмите на изображение, чтобы открыть его крупно: переключение — стрелками или кнопками ‹ ›, закрытие — Esc, крестиком или кликом по фону.</p>
     <div class="shots">
       <figure class="shot shot--main">
-        <a href="screenshot-game.png"><img src="screenshot-game.png" width="640" height="480" alt="Игровой экран BloodSnake: поле 24×16, змейка, еда и счёт"></a>
+        <a href="screenshot-game.png" aria-haspopup="dialog"><img src="screenshot-game.png" width="640" height="480" alt="Игровой экран BloodSnake: поле 24×16, змейка, еда и счёт"></a>
         <figcaption><b>Игровой экран.</b> Поле 24×16, змейка, еда, счёт, рекорд и уровень.</figcaption>
       </figure>
       <figure class="shot">
-        <a href="screenshot-menu.png"><img src="screenshot-menu.png" width="640" height="480" alt="Меню BloodSnake с пунктами START и QUIT"></a>
+        <a href="screenshot-menu.png" aria-haspopup="dialog"><img src="screenshot-menu.png" width="640" height="480" alt="Меню BloodSnake с пунктами START и QUIT"></a>
         <figcaption><b>Меню.</b> START / QUIT, выбор стрелками или WASD.</figcaption>
       </figure>
       <figure class="shot">
-        <a href="screenshot-paused.png"><img src="screenshot-paused.png" width="640" height="480" alt="Экран паузы BloodSnake"></a>
+        <a href="screenshot-paused.png" aria-haspopup="dialog"><img src="screenshot-paused.png" width="640" height="480" alt="Экран паузы BloodSnake"></a>
         <figcaption><b>Пауза.</b> Space останавливает тик, Space продолжает.</figcaption>
       </figure>
       <figure class="shot">
-        <a href="screenshot-gameover.png"><img src="screenshot-gameover.png" width="640" height="480" alt="Экран Game Over BloodSnake"></a>
+        <a href="screenshot-gameover.png" aria-haspopup="dialog"><img src="screenshot-gameover.png" width="640" height="480" alt="Экран Game Over BloodSnake"></a>
         <figcaption><b>Game Over.</b> Enter — рестарт, Esc — в меню.</figcaption>
       </figure>
     </div>
@@ -655,6 +756,20 @@
   </div>
 </footer>
 
+<div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-labelledby="lightbox-caption" hidden>
+  <button type="button" class="lightbox__close" id="lightbox-close" aria-label="Закрыть просмотр">×</button>
+  <figure class="lightbox__figure">
+    <img class="lightbox__img" id="lightbox-img" width="640" height="480" alt="">
+    <figcaption class="lightbox__caption" id="lightbox-caption" aria-live="polite"></figcaption>
+  </figure>
+  <div class="lightbox__controls">
+    <button type="button" class="lightbox__nav" id="lightbox-prev" aria-label="Предыдущий скриншот">‹</button>
+    <p class="lightbox__counter" id="lightbox-counter">1 / 4</p>
+    <button type="button" class="lightbox__nav" id="lightbox-next" aria-label="Следующий скриншот">›</button>
+  </div>
+</div>
+
+<script src="lightbox.js"></script>
 <script>
 // Подсветка статуса фокуса в встроенной игре. Доступ к содержимому iframe
 // обёрнут в try/catch: при открытии не с того же origin страница не ломается.

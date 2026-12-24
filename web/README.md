@@ -88,3 +88,24 @@ BASE_URL=http://127.0.0.1:8000/ node web/check-sound.mjs
 `AudioContext` игра работает без ошибок консоли и падений. Результаты и скриншот проверки —
 `docs/research/web-sound-check.txt` и `docs/research/web-sound-check.png`. Слышимая проверка
 бипов требует ручного прослушивания в браузере с аудиоустройством.
+
+## Проверка lightbox скриншотов в Chromium (Playwright)
+
+Нужны Node.js, Playwright с Chromium и запущенный локальный сервер `docs/` (как выше):
+
+```sh
+cd docs && python3 -m http.server 8000    # в отдельном терминале
+BASE_URL=http://127.0.0.1:8000/ node web/check-lightbox.mjs
+```
+
+Скрипт проверяет на десктопе 1280×900 и мобильном 390×844: клик по каждому скриншоту
+открывает модальное окно с крупным изображением, подписью и счётчиком (без новой вкладки),
+изображение вписано во вьюпорт (`object-fit: contain`), кнопки не меньше 40×40 px,
+прокрутка страницы заблокирована, вёрстка не прыгает; закрытие крестиком, фоном и `Esc`
+возвращает фокус на ссылку; `ArrowLeft`/`ArrowRight` и кнопки `‹ ›` переключают по кругу;
+`Tab`/`Shift+Tab` не выходят из модалки; без JS ссылки ведут на файл изображения; игра в
+iframe работает после модалки и без прокрутки; ошибок консоли, 404 и внешних запросов нет.
+Результаты — `docs/research/web-lightbox-check.txt`, скриншоты с открытой модалкой —
+`docs/research/web-lightbox-desktop.png` и `docs/research/web-lightbox-mobile.png` (задать
+путями в `CHECK_SHOT_DESKTOP`/`CHECK_SHOT_MOBILE`, полные скриншоты лендинга — в
+`CHECK_LANDING_DESKTOP`/`CHECK_LANDING_MOBILE`).
