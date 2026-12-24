@@ -6,6 +6,19 @@
 
 ![BloodSnake — игровой экран](docs/screenshot-game.png)
 
+## Скачать готовый бинарник
+
+Готовые сборки для macOS Apple Silicon лежат в [GitHub Releases](https://github.com/ignateff/BloodSnake/releases/latest) (`BloodSnake-v0.1.0-macos-arm64.zip` и `bloodsnake-macos-arm64`); компилятор Blood и исходники для запуска не нужны.
+
+```sh
+curl -fsSLO https://github.com/ignateff/BloodSnake/releases/download/v0.1.0/BloodSnake-v0.1.0-macos-arm64.zip
+unzip -q BloodSnake-v0.1.0-macos-arm64.zip
+xattr -dr com.apple.quarantine bloodsnake 2>/dev/null || true
+./bloodsnake/bloodsnake
+```
+
+Бинарник подписан ad-hoc и не нотаризован Apple: при первом запуске из браузера Gatekeeper может предупредить о неизвестном разработчике — нажми «Открыть» правым кликом или выполни `xattr`-команду выше. Нужна macOS 15+ на Apple Silicon (arm64); контрольные суммы — в `SHA256SUMS.txt` релиза, там же краткая инструкция и управление.
+
 ## Что это за игра
 
 - Нативное окно 640×480 с заголовком **BloodSnake** целиком на Blood и официальном `pkg/ui`: панель 64 px, поле 24×16 квадратных клеток по 24 px (576×384), отступы 32 px по бокам и снизу.
