@@ -42,7 +42,8 @@ xattr -dr com.apple.quarantine bloodsnake 2>/dev/null || true
 - `web/` — веб-пакет: `frame.blood` (тонкие wasm-экспорты `ui.web.Surface` + `drain_sound_events`), `package.blood`, `package.lock`, `build.sh`; подробности — в [web/README.md](web/README.md).
 - `docs/demo/` — играбельная страница: `surface.wasm` (0 импортов), `index.html`, свой мини-хост `app.js` поверх штатных JS-модулей `ui.web` (`abi.js`, `trap.js`, `window.js`, `render.js`). `app.js` после каждого шага забирает звуковые события из wasm и играет квадратные бипы через Web Audio API (атака/спад без щелчков; `AudioContext` создаётся по первому клику или клавише; ошибки Web Audio тихо отключают звук).
 - `web/check-sound.mjs` — Playwright-проверка доставки звуковых событий до Web Audio и деградации без звука; результаты — `docs/research/web-sound-check.txt` и `docs/research/web-sound-check.png`.
-- `docs/index.html` — лендинг для GitHub Pages со встроенной игрой и описанием проекта; `docs/.nojekyll` отключает Jekyll.
+- `docs/index.html` — лендинг для GitHub Pages со встроенной игрой и описанием проекта; `docs/.nojekyll` отключает Jekyll. Скриншоты нативной версии открываются в модальном окне (lightbox, `docs/lightbox.js`, без внешних библиотек): стрелки/кнопки `‹ ›`, счётчик, закрытие крестиком, кликом по фону и `Esc`, focus trap и возврат фокуса на ссылку, блокировка прокрутки; без JS ссылки ведут на файл изображения.
+- `web/check-lightbox.mjs` — Playwright-проверка lightbox на десктопе и мобильном вьюпорте, fallback без JS и работы игры в iframe после модалки; результаты — `docs/research/web-lightbox-check.txt`, скриншоты — `docs/research/web-lightbox-{desktop,mobile}.png`.
 
 ## Требования
 
