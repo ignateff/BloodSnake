@@ -1,0 +1,684 @@
+/// Unit- и property-тесты чистой игровой модели и правил BloodSnake (без UI).
+/// Покрывают 11 обязательных пунктов раздела 7 спеки и инварианты состояния.
+namespace bloodsnake.rules
+
+priv fn p(x: u64, y: u64) -> bloodsnake.state.Pos {
+    bloodsnake.state.Pos { x: x, y: y }
+}
+
+priv fn seg(s: bloodsnake.state.GameState, i: u64) -> bloodsnake.state.Pos {
+    s.snake.get_cloned(i) ?? p(255u64, 255u64)
+}
+
+priv fn started(food_pick: u64) -> bloodsnake.state.GameState {
+    let s = initial(0u64, food_pick)
+    start(mut s, food_pick)
+    s
+}
+
+priv fn board(snake: Vec<bloodsnake.state.Pos>, direction: bloodsnake.state.Direction) -> bloodsnake.state.GameState {
+    let s = initial(0u64, 0u64)
+    s.snake = snake.clone()
+    s.direction = direction
+    s.turn_buffer = .None
+    s.food = .None
+    s.score = 0u64
+    s.eaten = 0u64
+    s.level = 1u64
+    s.high_score = 0u64
+    s.phase = .Playing
+    s
+}
+
+priv fn expect_buffered(s: bloodsnake.state.GameState, want: bloodsnake.state.Direction) {
+    match s.turn_buffer {
+        .Some(d) => assert d == want,
+        .None => assert false,
+    }
+}
+
+priv fn expect_no_buffer(s: bloodsnake.state.GameState) {
+    match s.turn_buffer {
+        .None => {},
+        .Some(_) => assert false,
+    }
+}
+
+/// Тест-хелпер: есть ли клетка `p` среди сегментов змейки.
+priv fn snake_contains(s: bloodsnake.state.GameState, p: bloodsnake.state.Pos) -> bool {
+    for seg in s.snake {
+        if seg == p {
+            return true
+        }
+    }
+    false
+}
+
+/// Тест-хелпер: инвариант змейки — сегменты непусты, внутри поля и не повторяются.
+priv fn snake_valid(s: bloodsnake.state.GameState) -> bool {
+    if s.snake.len() == 0u64 || s.snake.len() > bloodsnake.state.FIELD_CELLS {
+        return false
+    }
+    let used: Vec<bool> = Vec.filled(bloodsnake.state.FIELD_CELLS, false)
+    for seg in s.snake {
+        if !seg.in_bounds() {
+            return false
+        }
+        let idx = seg.index()
+        if used.get_cloned(idx) ?? true {
+            return false
+        }
+        used.set(idx, true) ?? ()
+    }
+    true
+}
+
+/// Тест-хелпер: все инварианты живого состояния (уникальность/границы змейки,
+/// еда не на теле, согласованность счёта, длины, съеденного и уровня).
+priv fn invariants_hold(s: bloodsnake.state.GameState) -> bool {
+    if !snake_valid(s) {
+        return false
+    }
+    if s.level != bloodsnake.state.level_for_eaten(s.eaten) {
+        return false
+    }
+    if s.score != s.eaten * bloodsnake.state.FOOD_SCORE {
+        return false
+    }
+    if s.snake.len() != s.eaten + bloodsnake.state.INITIAL_LENGTH {
+        return false
+    }
+    match s.food {
+        .Some(f) => {
+            if !f.in_bounds() {
+                return false
+            }
+            if snake_contains(s, f) {
+                return false
+            }
+        }
+        .None => {}
+    }
+    true
+}
+
+/// Все клетки поля, кроме `free`, в порядке слева направо, сверху вниз.
+priv fn nearly_full_snake(free: bloodsnake.state.Pos) -> Vec<bloodsnake.state.Pos> {
+    let snake: Vec<bloodsnake.state.Pos> = Vec.with_capacity(383u64)
+    for y in 0u64..bloodsnake.state.FIELD_HEIGHT {
+        for x in 0u64..bloodsnake.state.FIELD_WIDTH {
+            let cell = p(x, y)
+            if cell != free {
+                snake.push(cell)
+            }
+        }
+    }
+    snake
+}
+
+// 1. Движение во всех направлениях и стартовая раскладка.
+test "unit: start layout and movement in all four directions" {
+    let s0 = initial(0u64, 0u64)
+    assert s0.phase == .Menu
+    assert s0.snake.len() == 3u64
+    assert seg(s0, 0u64) == p(12u64, 8u64)
+    assert seg(s0, 1u64) == p(11u64, 8u64)
+    assert seg(s0, 2u64) == p(10u64, 8u64)
+    assert s0.direction == .Right
+    assert s0.score == 0u64
+    assert s0.eaten == 0u64
+    assert s0.level == 1u64
+    assert s0.high_score == 0u64
+    expect_no_buffer(s0)
+    assert snake_valid(s0)
+
+    let right = started(0u64)
+    right.food = .None
+    tick(mut right, 0u64)
+    assert right.direction == .Right
+    assert seg(right, 0u64) == p(13u64, 8u64)
+    assert seg(right, 1u64) == p(12u64, 8u64)
+    assert seg(right, 2u64) == p(11u64, 8u64)
+
+    let up = started(0u64)
+    up.food = .None
+    turn(mut up, .Up)
+    tick(mut up, 0u64)
+    assert up.direction == .Up
+    assert seg(up, 0u64) == p(12u64, 7u64)
+
+    let left = started(0u64)
+    left.food = .None
+    turn(mut left, .Up)
+    tick(mut left, 0u64)
+    turn(mut left, .Left)
+    tick(mut left, 0u64)
+    assert left.direction == .Left
+    assert seg(left, 0u64) == p(11u64, 7u64)
+
+    let down = started(0u64)
+    down.food = .None
+    turn(mut down, .Up)
+    tick(mut down, 0u64)
+    turn(mut down, .Left)
+    tick(mut down, 0u64)
+    turn(mut down, .Down)
+    tick(mut down, 0u64)
+    assert down.direction == .Down
+    assert seg(down, 0u64) == p(11u64, 8u64)
+}
+
+// 2. Запрет разворота на 180° и второго поворота за тик.
+test "unit: 180-degree reversal and second turn in one tick are rejected" {
+    let s = started(0u64)
+    s.food = .None
+
+    turn(mut s, .Left)
+    expect_no_buffer(s)
+    tick(mut s, 0u64)
+    assert s.direction == .Right
+    assert seg(s, 0u64) == p(13u64, 8u64)
+
+    turn(mut s, .Up)
+    expect_buffered(s, .Up)
+    turn(mut s, .Down)
+    expect_buffered(s, .Up)
+    tick(mut s, 0u64)
+    assert s.direction == .Up
+    assert seg(s, 0u64) == p(13u64, 7u64)
+    expect_no_buffer(s)
+
+    turn(mut s, .Down)
+    expect_no_buffer(s)
+    tick(mut s, 0u64)
+    assert s.direction == .Up
+    assert seg(s, 0u64) == p(13u64, 6u64)
+
+    // Совпадающее направление не занимает буфер: следующий допустимый поворот принимается.
+    turn(mut s, .Up)
+    expect_no_buffer(s)
+    turn(mut s, .Right)
+    expect_buffered(s, .Right)
+    tick(mut s, 0u64)
+    assert s.direction == .Right
+    assert seg(s, 0u64) == p(14u64, 6u64)
+}
+
+// 3. Рост на клетку и +10 очков за еду.
+test "unit: eating grows the snake and adds 10 score" {
+    let s = started(0u64)
+    s.food = .Some(p(13u64, 8u64))
+    tick(mut s, 7u64)
+    assert s.phase == .Playing
+    assert s.snake.len() == 4u64
+    assert s.score == 10u64
+    assert s.eaten == 1u64
+    assert s.level == 1u64
+    assert s.high_score == 0u64
+    assert seg(s, 0u64) == p(13u64, 8u64)
+    assert seg(s, 1u64) == p(12u64, 8u64)
+    assert seg(s, 2u64) == p(11u64, 8u64)
+    assert seg(s, 3u64) == p(10u64, 8u64)
+    let f = s.food ?? p(99u64, 99u64)
+    assert f.in_bounds()
+    assert !snake_contains(s, f)
+    assert invariants_hold(s)
+
+    let h = seg(s, 0u64)
+    s.food = .Some(p(h.x + 1u64, h.y))
+    tick(mut s, 11u64)
+    assert s.snake.len() == 5u64
+    assert s.score == 20u64
+    assert s.eaten == 2u64
+    assert seg(s, 0u64) == p(14u64, 8u64)
+    assert invariants_hold(s)
+}
+
+// 4. Еда появляется только на свободной клетке и не на теле.
+test "unit: food spawns only on free cells and never on the snake" {
+    for pick in 0u64..40u64 {
+        let s = initial(0u64, pick)
+        let f = s.food ?? p(99u64, 99u64)
+        assert f.in_bounds()
+        assert !snake_contains(s, f)
+    }
+
+    let s = started(0u64)
+    let free = free_cells(s)
+    assert free == 381u64
+    let seen: Vec<bool> = Vec.filled(bloodsnake.state.FIELD_CELLS, false)
+    for pick in 0u64..free {
+        let a = spawn_food(s, pick) ?? p(99u64, 99u64)
+        let b = spawn_food(s, pick) ?? p(99u64, 99u64)
+        assert a == b
+        assert a.in_bounds()
+        assert !snake_contains(s, a)
+        seen.set(a.index(), true) ?? ()
+    }
+    for i in 0u64..bloodsnake.state.FIELD_CELLS {
+        let cell_free = !snake_contains(s, p(i % bloodsnake.state.FIELD_WIDTH, i / bloodsnake.state.FIELD_WIDTH))
+        assert (seen.get_cloned(i) ?? false) == cell_free
+    }
+
+    let nearly = board(nearly_full_snake(p(23u64, 15u64)), .Right)
+    assert free_cells(nearly) == 1u64
+    for pick in [0u64, 1u64, 7u64, 999_999u64, std.u64.MAX] {
+        assert spawn_food(nearly, pick) == .Some(p(23u64, 15u64))
+    }
+}
+
+// 5. Столкновения со стеной и своим телом дают Game Over и обновляют рекорд.
+test "unit: wall and body collisions end the game and update the high score" {
+    let s = started(0u64)
+    s.food = .None
+    s.score = 120u64
+    turn(mut s, .Up)
+    tick(mut s, 0u64)
+    for _i in 0u64..7u64 {
+        tick(mut s, 0u64)
+    }
+    assert s.phase == .Playing
+    assert seg(s, 0u64) == p(12u64, 0u64)
+    let head_before = seg(s, 0u64)
+    let len_before = s.snake.len()
+    tick(mut s, 0u64)
+    assert s.phase == .GameOver
+    assert seg(s, 0u64) == head_before
+    assert s.snake.len() == len_before
+    assert s.score == 120u64
+    assert s.high_score == 120u64
+    tick(mut s, 0u64)
+    assert s.phase == .GameOver
+
+    let snake: Vec<bloodsnake.state.Pos> = []
+    snake.push(p(2u64, 2u64))
+    snake.push(p(2u64, 1u64))
+    snake.push(p(1u64, 1u64))
+    snake.push(p(1u64, 2u64))
+    snake.push(p(1u64, 3u64))
+    let b = board(snake, .Left)
+    b.score = 50u64
+    tick(mut b, 0u64)
+    assert b.phase == .GameOver
+    assert b.snake.len() == 5u64
+    assert seg(b, 0u64) == p(2u64, 2u64)
+    assert b.score == 50u64
+    assert b.high_score == 50u64
+}
+
+// 6. Вход в клетку уходящего хвоста: можно без роста, нельзя при росте.
+test "unit: moving into the leaving tail is allowed only when not growing" {
+    let snake: Vec<bloodsnake.state.Pos> = []
+    snake.push(p(1u64, 1u64))
+    snake.push(p(1u64, 2u64))
+    snake.push(p(2u64, 2u64))
+    snake.push(p(2u64, 1u64))
+    let s = board(snake, .Right)
+    tick(mut s, 0u64)
+    assert s.phase == .Playing
+    assert s.snake.len() == 4u64
+    assert seg(s, 0u64) == p(2u64, 1u64)
+    assert seg(s, 1u64) == p(1u64, 1u64)
+    assert seg(s, 2u64) == p(1u64, 2u64)
+    assert seg(s, 3u64) == p(2u64, 2u64)
+    assert snake_valid(s)
+
+    let snake2: Vec<bloodsnake.state.Pos> = []
+    snake2.push(p(1u64, 1u64))
+    snake2.push(p(1u64, 2u64))
+    snake2.push(p(2u64, 2u64))
+    snake2.push(p(2u64, 1u64))
+    let g = board(snake2, .Right)
+    g.food = .Some(p(2u64, 1u64))
+    g.score = 30u64
+    tick(mut g, 0u64)
+    assert g.phase == .GameOver
+    assert g.snake.len() == 4u64
+    assert seg(g, 0u64) == p(1u64, 1u64)
+    assert g.high_score == 30u64
+}
+
+// 7. Победа сразу при заполнении всех 384 клеток, без спавна новой еды.
+test "unit: filling all 384 cells wins immediately without spawning food" {
+    let free = p(1u64, 0u64)
+    let s = board(nearly_full_snake(free), .Right)
+    assert s.snake.len() == 383u64
+    assert seg(s, 0u64) == p(0u64, 0u64)
+    s.food = .Some(free)
+    s.eaten = 380u64
+    s.score = 3800u64
+    s.level = bloodsnake.state.level_for_eaten(380u64)
+    s.high_score = 3800u64
+    tick(mut s, 123_456u64)
+    assert s.phase == .Won
+    assert s.snake.len() == 384u64
+    assert s.score == 3810u64
+    assert s.eaten == 381u64
+    assert s.level == 77u64
+    assert s.high_score == 3810u64
+    match s.food {
+        .None => {},
+        .Some(_) => assert false,
+    }
+    assert invariants_hold(s)
+    assert snake_valid(s)
+
+    // Tик после победы ничего не меняет.
+    tick(mut s, 123_456u64)
+    assert s.phase == .Won && s.snake.len() == 384u64 && s.score == 3810u64
+}
+
+// 8. Пауза и продолжение не меняют игровые данные.
+test "unit: pause and resume leave game data unchanged" {
+    let s = started(0u64)
+    s.food = .Some(p(13u64, 8u64))
+    tick(mut s, 4u64)
+    turn(mut s, .Up)
+    let snake_before = s.snake.clone()
+    let direction_before = s.direction
+    let buffer_before = s.turn_buffer
+    let food_before = s.food
+    let score_before = s.score
+    let eaten_before = s.eaten
+    let level_before = s.level
+    let high_before = s.high_score
+
+    pause(mut s)
+    assert s.phase == .Paused
+    tick(mut s, 99u64)
+    turn(mut s, .Left)
+    assert s.phase == .Paused
+    assert s.snake == snake_before
+    assert s.direction == direction_before
+    assert s.turn_buffer == buffer_before
+    assert s.food == food_before
+    assert s.score == score_before
+    assert s.eaten == eaten_before
+    assert s.level == level_before
+    assert s.high_score == high_before
+
+    resume(mut s)
+    assert s.phase == .Playing
+    assert s.snake == snake_before
+    assert s.direction == direction_before
+    assert s.turn_buffer == buffer_before
+    assert s.food == food_before
+    assert s.score == score_before
+    assert s.eaten == eaten_before
+    assert s.level == level_before
+    assert s.high_score == high_before
+
+    // Буфер поворота сохранён и применяется на первом тике после продолжения.
+    tick(mut s, 4u64)
+    assert s.direction == .Up
+    assert seg(s, 0u64) == p(13u64, 7u64)
+
+    pause(mut s)
+    assert s.phase == .Paused
+    resume(mut s)
+    assert s.phase == .Playing
+}
+
+// 9. Рестарт очищает старые данные и сохраняет рекорд сеанса.
+test "unit: restart clears old data and keeps the session high score" {
+    let s = started(0u64)
+    s.food = .Some(p(13u64, 8u64))
+    tick(mut s, 0u64)
+    s.food = .Some(p(14u64, 8u64))
+    tick(mut s, 0u64)
+    assert s.score == 20u64
+    s.food = .None
+    turn(mut s, .Up)
+    for _i in 0u64..20u64 {
+        tick(mut s, 0u64)
+    }
+    assert s.phase == .GameOver
+    assert s.high_score == 20u64
+
+    restart(mut s, 5u64)
+    assert s.phase == .Playing
+    assert s.snake.len() == 3u64
+    assert seg(s, 0u64) == p(12u64, 8u64)
+    assert seg(s, 1u64) == p(11u64, 8u64)
+    assert seg(s, 2u64) == p(10u64, 8u64)
+    assert s.direction == .Right
+    expect_no_buffer(s)
+    assert s.score == 0u64
+    assert s.eaten == 0u64
+    assert s.level == 1u64
+    assert s.high_score == 20u64
+    let f = s.food ?? p(99u64, 99u64)
+    assert f.in_bounds()
+    assert !snake_contains(s, f)
+    assert invariants_hold(s)
+
+    let fresh = started(5u64)
+    assert fresh.snake == s.snake
+    assert fresh.direction == s.direction
+    assert fresh.food == s.food
+    assert fresh.score == s.score
+    assert fresh.level == s.level
+    assert fresh.eaten == s.eaten
+    assert fresh.high_score == 0u64
+
+    to_menu(mut s, 5u64)
+    assert s.phase == .Menu
+    assert s.snake.len() == 3u64
+    assert s.score == 0u64
+    assert s.high_score == 20u64
+}
+
+// 10. Ускорение по уровням: каждые 5 съеденных, формула и нижний предел 70 мс.
+test "unit: level rises every 5 foods and interval has a 70ms floor" {
+    assert bloodsnake.state.level_for_eaten(0u64) == 1u64
+    assert bloodsnake.state.level_for_eaten(4u64) == 1u64
+    assert bloodsnake.state.level_for_eaten(5u64) == 2u64
+    assert bloodsnake.state.level_for_eaten(39u64) == 8u64
+    assert bloodsnake.state.level_for_eaten(40u64) == 9u64
+    assert bloodsnake.state.level_for_eaten(1000u64) == 201u64
+
+    assert bloodsnake.state.interval_ms(1u64) == 180u64
+    assert bloodsnake.state.interval_ms(2u64) == 165u64
+    assert bloodsnake.state.interval_ms(8u64) == 75u64
+    assert bloodsnake.state.interval_ms(9u64) == 70u64
+    assert bloodsnake.state.interval_ms(12u64) == 70u64
+    assert bloodsnake.state.interval_ms(1000u64) == 70u64
+
+    let s = started(0u64)
+    assert bloodsnake.state.interval_ms(s.level) == 180u64
+    for _i in 0u64..4u64 {
+        let h = seg(s, 0u64)
+        s.food = .Some(p(h.x + 1u64, h.y))
+        tick(mut s, 7u64)
+        assert s.level == 1u64
+        assert bloodsnake.state.interval_ms(s.level) == 180u64
+    }
+    let h = seg(s, 0u64)
+    s.food = .Some(p(h.x + 1u64, h.y))
+    tick(mut s, 7u64)
+    assert s.eaten == 5u64
+    assert s.level == 2u64
+    assert s.score == 50u64
+    assert bloodsnake.state.interval_ms(s.level) == 165u64
+    assert invariants_hold(s)
+}
+
+// 11. Инвариант: сегменты живой змейки уникальны и внутри поля.
+test "unit: snake segments stay unique and inside the field during play" {
+    let s = started(0u64)
+    assert invariants_hold(s)
+    s.food = .None
+    for _i in 0u64..4u64 {
+        tick(mut s, 0u64)
+        assert snake_valid(s)
+        assert invariants_hold(s)
+    }
+    assert seg(s, 0u64) == p(16u64, 8u64)
+
+    turn(mut s, .Down)
+    for _i in 0u64..2u64 {
+        tick(mut s, 0u64)
+        assert snake_valid(s)
+    }
+    turn(mut s, .Left)
+    for _i in 0u64..4u64 {
+        tick(mut s, 0u64)
+        assert snake_valid(s)
+    }
+    turn(mut s, .Up)
+    for _i in 0u64..2u64 {
+        tick(mut s, 0u64)
+        assert snake_valid(s)
+    }
+    assert s.phase == .Playing
+    assert seg(s, 0u64) == p(12u64, 8u64)
+    for i in 0u64..s.snake.len() {
+        let cell = seg(s, i)
+        assert cell.x < bloodsnake.state.FIELD_WIDTH
+        assert cell.y < bloodsnake.state.FIELD_HEIGHT
+    }
+
+    let dup: Vec<bloodsnake.state.Pos> = []
+    dup.push(p(0u64, 0u64))
+    dup.push(p(0u64, 0u64))
+    assert !snake_valid(board(dup, .Right))
+
+    let out: Vec<bloodsnake.state.Pos> = []
+    out.push(p(24u64, 0u64))
+    assert !snake_valid(board(out, .Right))
+}
+
+// Дополнительно: фазы и ввод вне игры.
+test "unit: menu ignores ticks and turns, start enters Playing" {
+    let s = initial(0u64, 0u64)
+    let f = s.food ?? p(99u64, 99u64)
+    turn(mut s, .Up)
+    expect_no_buffer(s)
+    tick(mut s, 0u64)
+    assert s.phase == .Menu
+    assert seg(s, 0u64) == p(12u64, 8u64)
+    assert s.food == .Some(f)
+
+    start(mut s, 9u64)
+    assert s.phase == .Playing
+    assert seg(s, 0u64) == p(12u64, 8u64)
+    assert s.snake.len() == 3u64
+    assert s.direction == .Right
+    assert invariants_hold(s)
+}
+
+// Property-based тесты на инварианты состояния: уникальность сегментов, границы
+// поля, еда не на теле, интервал >= 70 мс, согласованность счёта/длины/уровня.
+test "property: random play keeps snake, food, score and level invariants" (seed: u64, mut t: std.Tape) {
+    for _round in 0u64..3u64 {
+        let pick = t.uint_span(0u64, 380u64)
+        let s = initial(0u64, pick)
+        start(mut s, pick)
+        for _step in 0u64..80u64 {
+            if s.phase != .Playing {
+                break
+            }
+            if t.pick(5u64) == 0u64 {
+                let d = t.pick(4u64)
+                match d {
+                    0u64 => turn(mut s, .Up),
+                    1u64 => turn(mut s, .Down),
+                    2u64 => turn(mut s, .Left),
+                    _ => turn(mut s, .Right),
+                }
+            } else {
+                match s.food {
+                    .Some(f) => {
+                        let h = seg(s, 0u64)
+                        let want: bloodsnake.state.Direction = if f.y == h.y {
+                            if f.x < h.x { .Left } else { .Right }
+                        } else if f.x == h.x {
+                            if f.y < h.y { .Up } else { .Down }
+                        } else if t.bool() {
+                            if f.y < h.y { .Up } else { .Down }
+                        } else {
+                            if f.x < h.x { .Left } else { .Right }
+                        }
+                        turn(mut s, want)
+                    }
+                    .None => {},
+                }
+            }
+            let free = free_cells(s)
+            let fpick = if free > 0u64 { t.pick(free) } else { 0u64 }
+            tick(mut s, fpick)
+
+            assert invariants_hold(s)
+            assert snake_valid(s)
+            assert s.snake.len() >= 3u64
+            assert s.snake.len() <= bloodsnake.state.FIELD_CELLS
+            for seg in s.snake {
+                assert seg.in_bounds()
+            }
+            match s.food {
+                .Some(f) => {
+                    assert f.in_bounds()
+                    assert !snake_contains(s, f)
+                }
+                .None => {},
+            }
+            assert s.score == s.eaten * 10u64
+            assert s.snake.len() == 3u64 + s.eaten
+            assert s.level == bloodsnake.state.level_for_eaten(s.eaten)
+            assert bloodsnake.state.interval_ms(s.level) >= 70u64
+        }
+    }
+}
+
+test "property: tick interval stays >= 70ms and formula holds for any level" (seed: u64, mut t: std.Tape) {
+    for _i in 0u64..64u64 {
+        let level = t.uint_span(1u64, 1_000_000u64)
+        let ms = bloodsnake.state.interval_ms(level)
+        assert ms >= 70u64
+        assert ms <= 180u64
+        assert ms >= bloodsnake.state.interval_ms(level + 1u64)
+        if level >= 9u64 {
+            assert ms == 70u64
+        } else {
+            assert ms == 180u64 - 15u64 * (level - 1u64)
+        }
+    }
+}
+
+test "property: spawn_food is deterministic and never lands on the snake" (seed: u64, mut t: std.Tape) {
+    let s = started(0u64)
+    let free = free_cells(s)
+    assert free == 381u64
+    for _i in 0u64..64u64 {
+        let pick = t.uint_span(0u64, 1_000_000_000u64)
+        let a = spawn_food(s, pick) ?? p(99u64, 99u64)
+        let b = spawn_food(s, pick) ?? p(99u64, 99u64)
+        assert a == b
+        assert a.in_bounds()
+        assert !snake_contains(s, a)
+    }
+}
+
+
+test "unit: menu toggles START/QUIT only in Menu and resets to START on to_menu" {
+    let s = initial(0u64, 0u64)
+    assert s.phase == .Menu && s.menu == .Start
+    menu_toggle(mut s)
+    assert s.menu == .Quit
+    menu_toggle(mut s)
+    assert s.menu == .Start
+
+    start(mut s, 0u64)
+    assert s.phase == .Playing
+    menu_toggle(mut s)
+    assert s.menu == .Start
+    menu_toggle(mut s)
+    assert s.menu == .Start
+
+    to_menu(mut s, 0u64)
+    assert s.phase == .Menu && s.menu == .Start
+    menu_toggle(mut s)
+    assert s.menu == .Quit
+    to_menu(mut s, 3u64)
+    assert s.phase == .Menu && s.menu == .Start
+}

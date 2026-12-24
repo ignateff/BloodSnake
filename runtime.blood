@@ -1,0 +1,257 @@
+/// Runtime BloodSnake поверх ui.run: клавиатура, один таймерный цикл и диспетчеризация
+/// в чистые правила bloodsnake.rules. Логика не знает про UI, время и ГСЧ, кроме выбора
+/// клетки еды через std.rand.Rng на границе приложения.
+namespace bloodsnake.runtime
+
+/// Сообщения окна: клавиши и тик с токеном таймера.
+@derive(Copy, Eq)
+pub enum Msg {
+    Up
+    Down
+    Left
+    Right
+    Confirm
+    Pause
+    Escape
+    Tick { gen: u64, epoch: u64 }
+}
+
+/// Токен единственного взведённого таймера: поколение цепочки и эпоха взвода.
+@derive(Copy, Eq)
+pub struct Token {
+    pub gen: u64
+    pub epoch: u64
+}
+
+/// Исход нажатия Enter: старт/рестарт с токеном, выход по QUIT или игнорирование.
+@derive(Copy, Eq)
+pub enum ConfirmResult {
+    Ignore
+    Started { tok: Token }
+    Quit
+}
+
+/// Состояние runtime: чистая игра, ГСЧ для выбора еды и in-flight токен таймера.
+pub struct Runtime {
+    pub game: bloodsnake.state.GameState
+    pub rng: std.rand.Rng
+    pub gen: u64 = 0u64
+    pub epoch: u64 = 0u64
+    pub in_flight: Option<Token> = .None
+    /// Звуковой банк; в тестах и до старта main отключён.
+    pub bank: bloodsnake.sound.Bank
+    /// Очередь звуковых событий, которую main проигрывает вне чистых правил.
+    pub pending: Vec<bloodsnake.sound.Event>
+}
+
+/// Новый runtime в фазе Menu: стартовое состояние и ГСЧ по seed.
+pub fn Runtime.new(seed: u64, high_score: u64) -> Runtime {
+    let rng = std.rand.seeded(seed)
+    let pick = rng.next()
+    let game = bloodsnake.rules.initial(high_score, pick)
+    Runtime { game, rng, bank: bloodsnake.sound.Bank.silent(), pending: Vec.new() }
+}
+
+/// Забирает накопленные звуковые события и очищает очередь.
+pub fn take_pending(mut rt: Runtime) -> Vec<bloodsnake.sound.Event> {
+    let out = rt.pending.clone()
+    rt.pending = Vec.new()
+    out
+}
+
+priv fn emit(mut rt: Runtime, e: bloodsnake.sound.Event) {
+    rt.pending.push(e)
+}
+
+/// Интервал до следующего тика для текущего уровня, мс.
+pub fn interval_ms(rt: Runtime) -> u64 {
+    bloodsnake.state.interval_ms(rt.game.level)
+}
+
+/// Взводит следующий токен в текущем поколении; эпоха всегда растёт.
+priv fn arm_next(mut rt: Runtime) -> Token {
+    rt.epoch += 1u64
+    let tok = Token { gen: rt.gen, epoch: rt.epoch }
+    rt.in_flight = .Some(tok)
+    tok
+}
+
+/// Старт новой цепочки: новое поколение, эпоха с нуля, один взведённый токен.
+priv fn arm_new_chain(mut rt: Runtime) -> Token {
+    rt.gen += 1u64
+    rt.epoch = 0u64
+    arm_next(mut rt)
+}
+
+/// Останавливает цепочку: in-flight снят, поколение выросло, старые тики устарели.
+priv fn stop_chain(mut rt: Runtime) {
+    rt.gen += 1u64
+    rt.in_flight = .None
+}
+
+/// Enter: в Menu подтверждает выбранный пункт (START стартует, QUIT выходит),
+/// в GameOver/Won рестартует, в Playing/Paused игнорируется.
+pub fn confirm(mut rt: Runtime) -> ConfirmResult {
+    match rt.game.phase {
+        .Menu => {
+            match rt.game.menu {
+                .Start => {
+                    let pick = rt.rng.next()
+                    bloodsnake.rules.start(mut rt.game, pick)
+                    emit(mut rt, .Start)
+                    .Started { tok: arm_new_chain(mut rt) }
+                }
+                .Quit => .Quit,
+            }
+        }
+        .GameOver | .Won => {
+            let pick = rt.rng.next()
+            bloodsnake.rules.restart(mut rt.game, pick)
+            emit(mut rt, .Start)
+            .Started { tok: arm_new_chain(mut rt) }
+        }
+        .Playing | .Paused => .Ignore,
+    }
+}
+
+/// Space: Playing -> Paused останавливает цепочку; Paused -> Playing взводит полный интервал.
+pub fn toggle_pause(mut rt: Runtime) -> Option<Token> {
+    match rt.game.phase {
+        .Playing => {
+            bloodsnake.rules.pause(mut rt.game)
+            emit(mut rt, .Pause)
+            rt.epoch += 1u64
+            rt.in_flight = .None
+            .None
+        }
+        .Paused => {
+            bloodsnake.rules.resume(mut rt.game)
+            emit(mut rt, .Resume)
+            .Some(arm_next(mut rt))
+        }
+        _ => .None,
+    }
+}
+
+/// Esc: в Menu — выход (true); в остальных фазах — Menu с остановкой цепочки.
+pub fn escape(mut rt: Runtime) -> bool {
+    if rt.game.phase == .Menu {
+        return true
+    }
+    let pick = rt.rng.next()
+    bloodsnake.rules.to_menu(mut rt.game, pick)
+    stop_chain(mut rt)
+    false
+}
+
+/// Стрелка/WASD: в Menu переключает пункт START/QUIT; в Playing правила принимают
+/// первый допустимый поворот до тика; в Paused/GameOver/Won ввод игнорируется.
+pub fn direction(mut rt: Runtime, d: bloodsnake.state.Direction) {
+    if rt.game.phase == .Menu {
+        bloodsnake.rules.menu_toggle(mut rt.game)
+        emit(mut rt, .MenuMove)
+        return
+    }
+    bloodsnake.rules.turn(mut rt.game, d)
+}
+
+/// Принятый тик: проверяет токен, делает один шаг правил и взводит следующий токен,
+/// если игра продолжается. Устаревший тик возвращает None и не перевзводится.
+pub fn on_tick(mut rt: Runtime, gen: u64, epoch: u64) -> Option<Token> {
+    if rt.game.phase != .Playing {
+        return .None
+    }
+    let matches = match rt.in_flight {
+        .Some(t) => t.gen == gen && t.epoch == epoch,
+        .None => false,
+    }
+    if !matches {
+        return .None
+    }
+    rt.in_flight = .None
+    let pick = rt.rng.next()
+    let before_phase = rt.game.phase
+    let before_eaten = rt.game.eaten
+    let before_level = rt.game.level
+    bloodsnake.rules.tick(mut rt.game, pick)
+    let events = bloodsnake.sound.tick_events(
+        before_phase,
+        before_eaten,
+        before_level,
+        rt.game.phase,
+        rt.game.eaten,
+        rt.game.level,
+    )
+    for e in events {
+        rt.pending.push(e)
+    }
+    if rt.game.phase == .Playing {
+        .Some(arm_next(mut rt))
+    } else {
+        .None
+    }
+}
+
+/// Взводит таймер на текущий интервал уровня для токена `tok`.
+priv fn schedule(mut cmds: ui.Cmds<Msg>, rt: Runtime, tok: Token) {
+    let ms = interval_ms(rt).to_i64()
+    cmds.after(std.time.millis(ms), .Tick { gen: tok.gen, epoch: tok.epoch })
+}
+
+/// Клавиши окна: Enter, Space, Esc, стрелки и WASD (строчные и заглавные).
+/// Вне игры ввод игнорируется обработчиками и правилами.
+pub fn draw(rt: Runtime, mut v: ui.View<Msg>) {
+    v.key(ui.KeyIn.Enter, ui.Mods {}, .Confirm)
+    v.key(ui.KeyIn.Space, ui.Mods {}, .Pause)
+    v.key(ui.KeyIn.Escape, ui.Mods {}, .Escape)
+    v.key(ui.KeyIn.Left, ui.Mods {}, .Left)
+    v.key(ui.KeyIn.Right, ui.Mods {}, .Right)
+    v.key(ui.KeyIn.Up, ui.Mods {}, .Up)
+    v.key(ui.KeyIn.Down, ui.Mods {}, .Down)
+    v.key(ui.KeyIn.Char { ch: 119u32 }, ui.Mods {}, .Up)
+    v.key(ui.KeyIn.Char { ch: 87u32 }, ui.Mods {}, .Up)
+    v.key(ui.KeyIn.Char { ch: 115u32 }, ui.Mods {}, .Down)
+    v.key(ui.KeyIn.Char { ch: 83u32 }, ui.Mods {}, .Down)
+    v.key(ui.KeyIn.Char { ch: 97u32 }, ui.Mods {}, .Left)
+    v.key(ui.KeyIn.Char { ch: 65u32 }, ui.Mods {}, .Left)
+    v.key(ui.KeyIn.Char { ch: 100u32 }, ui.Mods {}, .Right)
+    v.key(ui.KeyIn.Char { ch: 68u32 }, ui.Mods {}, .Right)
+    bloodsnake.view.draw(rt.game, mut v, Option<Msg>.None)
+}
+
+/// Обработчик сообщений окна: клавиши меняют runtime, принятый тик перевзводит таймер.
+pub fn on(mut rt: Runtime, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .Up => direction(mut rt, .Up)
+        .Down => direction(mut rt, .Down)
+        .Left => direction(mut rt, .Left)
+        .Right => direction(mut rt, .Right)
+        .Confirm => {
+            match confirm(mut rt) {
+                .Started { tok } => schedule(mut cmds, rt, tok)
+                .Quit => {
+                    cmds.quit()
+                }
+                .Ignore => {}
+            }
+        }
+        .Pause => {
+            match toggle_pause(mut rt) {
+                .Some(tok) => schedule(mut cmds, rt, tok)
+                .None => {}
+            }
+        }
+        .Escape => {
+            if escape(mut rt) {
+                cmds.quit()
+            }
+        }
+        .Tick { gen, epoch } => {
+            match on_tick(mut rt, gen, epoch) {
+                .Some(tok) => schedule(mut cmds, rt, tok)
+                .None => {}
+            }
+        }
+    }
+    move cmds
+}

@@ -1,0 +1,350 @@
+/// Звук BloodSnake: синтез коротких квадратных ретро-бипов средствами pkg/audio,
+/// запись WAV во временную папку и проигрывание в процессе через системный
+/// AudioToolbox (AudioServicesPlaySystemSound) по FFI. Любой сбой инициализации
+/// отключает звук: игра продолжает работать без ошибок и падений.
+namespace bloodsnake.sound
+
+/// Звуковое событие игры.
+@derive(Copy, Eq)
+pub enum Event {
+    Eat
+    LevelUp
+    GameOver
+    Win
+    MenuMove
+    Start
+    Pause
+    Resume
+}
+
+/// Число звуковых событий (по одному WAV на событие).
+pub const EVENT_COUNT: u64 = 8u64
+/// Частота дискретизации WAV (как у pkg/audio).
+pub const SAMPLE_RATE: u32 = audio.SR
+/// Амплитуда квадратной волны (ниже 1, без клиппинга).
+pub const AMPLITUDE: f32 = 0.28
+
+/// Один короткий тон: частота квадратной волны и длительность.
+@derive(Copy, Eq)
+pub struct Tone {
+    pub freq_hz: u32
+    pub duration_ms: u32
+}
+
+/// C-структура идентификатора системного звука AudioToolbox.
+@derive(Copy)
+@repr(C)
+struct SoundId {
+    value: u32
+}
+
+/// Системный AudioToolbox и CoreFoundation для проигрывания WAV в процессе.
+pub extern service AudioToolbox {
+    fn cfurl_from_path(alloc: u64, path: [u8], is_dir: u8) -> u64 = "CFURLCreateFromFileSystemRepresentation"
+    fn create(url: u64, mut out: SoundId) -> i32 = "AudioServicesCreateSystemSoundID"
+    fn play_sound(id: u32) = "AudioServicesPlaySystemSound"
+    fn dispose_sound(id: u32) -> i32 = "AudioServicesDisposeSystemSoundID"
+    fn cf_release(obj: u64) = "CFRelease"
+}
+
+/// Воспроизведение и загрузка звуковых ID: живой слой на AudioToolbox,
+/// в тестах — подменный слой для проверки успеха и деградации.
+pub service AudioOut {
+    fn create_wav(path: str) -> Option<u32>
+    fn play_id(id: u32)
+    fn dispose_id(id: u32)
+}
+
+/// Живой слой AudioOut: создаёт системный звук по WAV-файлу и играет его асинхронно.
+pub layer AudioOut.Live: AudioOut needs { AudioToolbox } {
+    fn create_wav(path: str) -> Option<u32> {
+        let url = AudioToolbox.cfurl_from_path(0u64, std.bytes.of_str(path), 0u8)
+        if url == 0u64 {
+            return .None
+        }
+        let sid = SoundId { value: 0u32 }
+        let rc = AudioToolbox.create(url, mut sid)
+        AudioToolbox.cf_release(url)
+        if rc == 0i32 && sid.value != 0u32 {
+            .Some(sid.value)
+        } else {
+            .None
+        }
+    }
+    fn play_id(id: u32) {
+        AudioToolbox.play_sound(id)
+    }
+    fn dispose_id(id: u32) {
+        let _ = AudioToolbox.dispose_sound(id)
+    }
+}
+
+/// Тихий слой AudioOut: ничего не создаёт и не играет (тесты и деградация).
+pub layer AudioOut.Silent: AudioOut {
+    fn create_wav(path: str) -> Option<u32> {
+        .None
+    }
+    fn play_id(id: u32) {
+    }
+    fn dispose_id(id: u32) {
+    }
+}
+
+/// Индекс события в таблице WAV.
+pub fn event_index(e: Event) -> u64 {
+    match e {
+        .Eat => 0u64
+        .LevelUp => 1u64
+        .GameOver => 2u64
+        .Win => 3u64
+        .MenuMove => 4u64
+        .Start => 5u64
+        .Pause => 6u64
+        .Resume => 7u64
+    }
+}
+
+/// Событие по индексу таблицы WAV.
+pub fn event_at(i: u64) -> Event {
+    match i % EVENT_COUNT {
+        0u64 => .Eat
+        1u64 => .LevelUp
+        2u64 => .GameOver
+        3u64 => .Win
+        4u64 => .MenuMove
+        5u64 => .Start
+        6u64 => .Pause
+        _ => .Resume
+    }
+}
+
+/// Тоны события: квадратная волна 50%, разные частоты и длительности.
+pub fn tones_for(e: Event) -> Vec<Tone> {
+    let out: Vec<Tone> = Vec.new()
+    match e {
+        .Eat => out.push(tone(880u32, 70u32))
+        .LevelUp => {
+            out.push(tone(660u32, 70u32))
+            out.push(tone(990u32, 110u32))
+        }
+        .GameOver => {
+            out.push(tone(330u32, 140u32))
+            out.push(tone(220u32, 140u32))
+            out.push(tone(165u32, 220u32))
+        }
+        .Win => {
+            out.push(tone(523u32, 100u32))
+            out.push(tone(659u32, 100u32))
+            out.push(tone(784u32, 100u32))
+            out.push(tone(1047u32, 160u32))
+        }
+        .MenuMove => out.push(tone(660u32, 35u32))
+        .Start => out.push(tone(880u32, 90u32))
+        .Pause => out.push(tone(440u32, 70u32))
+        .Resume => out.push(tone(660u32, 70u32))
+    }
+    out
+}
+
+priv fn tone(freq_hz: u32, duration_ms: u32) -> Tone {
+    Tone { freq_hz, duration_ms }
+}
+
+/// Число сэмплов (кадров) в WAV события при SAMPLE_RATE.
+pub fn frames_for(e: Event) -> u64 {
+    let total = 0u64
+    for t in tones_for(e) {
+        total += (t.duration_ms.to_u64() * SAMPLE_RATE.to_u64()) / 1000u64
+    }
+    total
+}
+
+/// Синтез события: квадратная волна через ChipOsc из pkg/audio с короткими
+/// фронтами (2 мс атака, 5 мс спад), чтобы не было щелчков.
+pub fn render(e: Event) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(frames_for(e))
+    let ti = 0u64
+    for t in tones_for(e) {
+        let frames = (t.duration_ms.to_u64() * SAMPLE_RATE.to_u64()) / 1000u64
+        let osc = audio.ChipOsc.new(ti + 1u64)
+        let quarter = frames / 4u64
+        let attack = if quarter < 96u64 { quarter } else { 96u64 }
+        let release = if quarter < 240u64 { quarter } else { 240u64 }
+        for i in 0u64..frames {
+            let x = osc.step_pulse(t.freq_hz.to_f32(), audio.ChipDuty.Duty50)
+            let env_a = if attack == 0u64 || i >= attack {
+                1.0
+            } else {
+                i.to_f32() / attack.to_f32()
+            }
+            let tail = frames - 1u64 - i
+            let env_r = if release == 0u64 || tail >= release {
+                1.0
+            } else {
+                tail.to_f32() / release.to_f32()
+            }
+            out.push(x * AMPLITUDE * env_a * env_r)
+        }
+        ti += 1u64
+    }
+    out
+}
+
+/// WAV (mono, 16-bit PCM, SAMPLE_RATE) для события; None при ошибке кодирования.
+pub fn wav_bytes(e: Event) -> Option<Vec<u8>> {
+    let samples = render(e)
+    let encoded = try {
+        audio.encode_wav_mono_i16(samples, SAMPLE_RATE)?
+    } catch {
+        audio.Error { .. } => return .None
+    }
+    .Some(encoded)
+}
+
+/// События одного принятого тика: еда, новый уровень, Game Over или победа.
+/// Победа даёт только Win (без Eat/LevelUp), Game Over — только GameOver.
+pub fn tick_events(
+    before_phase: bloodsnake.state.Phase,
+    before_eaten: u64,
+    before_level: u64,
+    after_phase: bloodsnake.state.Phase,
+    after_eaten: u64,
+    after_level: u64,
+) -> Vec<Event> {
+    let out: Vec<Event> = Vec.new()
+    if before_phase != .Playing {
+        return out
+    }
+    if after_phase == .GameOver {
+        out.push(.GameOver)
+        return out
+    }
+    if after_phase == .Won {
+        out.push(.Win)
+        return out
+    }
+    if after_phase != .Playing {
+        return out
+    }
+    if after_eaten > before_eaten {
+        out.push(.Eat)
+    }
+    if after_level > before_level {
+        out.push(.LevelUp)
+    }
+    out
+}
+
+/// Загруженные системные звуки по событиям; active=false — звук отключён.
+pub struct Bank {
+    priv ids: Vec<u32>
+    priv files: Vec<str>
+    priv active: bool = false
+}
+
+/// Отключённый банк: все события молчат без обращений к системе.
+pub fn Bank.silent() -> Bank {
+    Bank { ids: Vec.filled(EVENT_COUNT, 0u32), files: Vec.new(), active: false }
+}
+
+/// Загружает все звуки в `dir` с префиксом `tag`: синтез, запись WAV, создание ID.
+/// При любой ошибке освобождает уже созданное и возвращает отключённый банк.
+pub fn Bank.load_in(dir: str, tag: str) -> Bank needs { std.sys.Fs, AudioOut } {
+    let bank = Bank.silent()
+    let flavor = std.path.host_flavor()
+    for i in 0u64..EVENT_COUNT {
+        let ev = event_at(i)
+        let bytes = match wav_bytes(ev) {
+            .Some(b) => b
+            .None => {
+                Bank.close(mut bank)
+                return bank
+            }
+        }
+        let leaf = "bloodsnake-${tag}-${i}.wav"
+        let path = std.path.join_in(flavor, dir, leaf)
+        let wrote = try {
+            std.sys.Fs.write(path, bytes)?
+            true
+        } catch {
+            std.sys.IoError { .. } => false
+        }
+        if !wrote {
+            Bank.close(mut bank)
+            return bank
+        }
+        bank.files.push(path.clone())
+        let id = match AudioOut.create_wav(path) {
+            .Some(v) if v != 0u32 => v
+            _ => {
+                Bank.close(mut bank)
+                return bank
+            }
+        }
+        bank.ids.set(i, id) ?? ()
+    }
+    bank.active = true
+    bank
+}
+
+/// Загружает звуки во временную папку (TMPDIR) под уникальным для процесса именем.
+pub fn Bank.load_temp() -> Bank needs { std.sys.Env, std.sys.Fs, AudioOut } {
+    let dir = std.sys.temp_dir()
+    let tag = "${std.os.current_pid()}"
+    Bank.load_in(dir, tag)
+}
+
+/// Удаляет WAV-файлы процесса `tag` из `dir`; отсутствующие файлы и ошибки чистки
+/// игнорируются. Нужна для закрытия окна крестиком, когда обработчик on не вызывается.
+pub fn cleanup_files_in(dir: str, tag: str) needs { std.sys.Fs } {
+    let flavor = std.path.host_flavor()
+    for i in 0u64..EVENT_COUNT {
+        let leaf = "bloodsnake-${tag}-${i}.wav"
+        let path = std.path.join_in(flavor, dir, leaf)
+        let _ = try {
+            std.sys.Fs.remove(path)?
+            true
+        } catch {
+            std.sys.IoError { .. } => false
+        }
+    }
+}
+
+/// Удаляет временные WAV текущего процесса (страховка после выхода из ui.run,
+/// включая закрытие окна крестиком; при Esc/QUIT файлы уже удалены Bank.close).
+pub fn cleanup_temp() needs { std.sys.Env, std.sys.Fs } {
+    let dir = std.sys.temp_dir()
+    let tag = "${std.os.current_pid()}"
+    cleanup_files_in(dir, tag)
+}
+
+/// Проигрывает событие, если звук включён; неблокирующий вызов AudioToolbox.
+pub fn Bank.play(bank: Bank, e: Event) needs { AudioOut } {
+    if !bank.active {
+        return
+    }
+    let id = bank.ids.get_cloned(event_index(e)) ?? 0u32
+    if id != 0u32 {
+        AudioOut.play_id(id)
+    }
+}
+
+/// Освобождает системные звуки и удаляет записанные WAV; ошибки очистки игнорируются.
+pub fn Bank.close(mut bank: Bank) needs { std.sys.Fs, AudioOut } {
+    for id in bank.ids {
+        if id != 0u32 {
+            AudioOut.dispose_id(id)
+        }
+    }
+    for f in bank.files {
+        let _ = try {
+            std.sys.Fs.remove(f)?
+            true
+        } catch {
+            std.sys.IoError { .. } => false
+        }
+    }
+    bank.ids = Vec.filled(EVENT_COUNT, 0u32)
+    bank.files = Vec.new()
+    bank.active = false
+}

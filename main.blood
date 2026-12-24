@@ -1,0 +1,46 @@
+namespace bloodsnake
+
+/// Сцена окна: runtime читает GameState и текущий токен таймера, не меняя их.
+fn draw(s: bloodsnake.runtime.Runtime, mut v: ui.View<bloodsnake.runtime.Msg>) {
+    bloodsnake.runtime.draw(s, mut v)
+}
+
+/// Обработчик окна: чистый runtime решает переход, затем звук проигрывает
+/// накопленные события и не блокирует таймерный цикл.
+fn on(
+    mut s: bloodsnake.runtime.Runtime,
+    move msg: bloodsnake.runtime.Msg,
+    move cmds: ui.Cmds<bloodsnake.runtime.Msg>,
+) -> ui.Cmds<bloodsnake.runtime.Msg> needs { std.sys.Fs, bloodsnake.sound.AudioOut } {
+    let leaving = match msg {
+        .Confirm => s.game.phase == .Menu && s.game.menu == .Quit
+        .Escape => s.game.phase == .Menu
+        _ => false
+    }
+    let out_cmds = bloodsnake.runtime.on(mut s, move msg, move cmds)
+    let events = bloodsnake.runtime.take_pending(mut s)
+    for e in events {
+        bloodsnake.sound.Bank.play(s.bank, e)
+    }
+    if leaving {
+        bloodsnake.sound.Bank.close(mut s.bank)
+    }
+    move out_cmds
+}
+
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    // Seed выбирается один раз на границе приложения; дальше runtime детерминирован.
+    let seed = std.time.wall_ns().to_u64()
+    provide {
+        ui.WindowHost,
+        bloodsnake.sound.AudioOut.Live,
+        bloodsnake.sound.AudioToolbox,
+    } {
+        let initial = bloodsnake.runtime.Runtime.new(seed, 0u64)
+        initial.bank = bloodsnake.sound.Bank.load_temp()
+        let rc = ui.run("BloodSnake", bloodsnake.view.WINDOW_W, bloodsnake.view.WINDOW_H, move initial, draw, on)
+        // Закрытие окна крестиком не вызывает on, поэтому подчищаем WAV после цикла окна.
+        bloodsnake.sound.cleanup_temp()
+        rc
+    }
+}
