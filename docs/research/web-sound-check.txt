@@ -1,0 +1,23 @@
+=== Лендинг + iframe (desktop 1280x900) ===
+тексты лендинга: «без звука» нет, Web Audio API есть
+scroll лендинга={"scrollW":1280,"clientW":1280,"scrollH":4679,"clientH":900} iframe={"scrollW":640,"clientW":640,"scrollH":480,"clientH":480}
+до жеста: contexts=0 osc=0
+после клика: contexts=1 state=running>running
+ArrowRight (MenuMove): +1 осциллятор, 660 Hz
+ArrowLeft (MenuMove): +1 осциллятор, 660 Hz
+Enter (Start): +1 осциллятор, 880 Hz
+Space (Pause): +1 осциллятор, 440 Hz
+Space (Resume): +1 осциллятор, 660 Hz
+Game Over: +3 осциллятора, 330/220/165 Hz; всего osc=8 (square)
+скриншот: docs/research/web-sound-check.png
+=== Mobile 390x844 ===
+scroll лендинга={"scrollW":390,"clientW":390,"scrollH":6285,"clientH":844} iframe={"scrollW":334,"clientW":334,"scrollH":251,"clientH":251}
+=== Standalone /demo/ ===
+MenuMove×2, Start, Pause, Resume, GameOver: osc=8 freqs=[660,660,880,440,660,330,220,165]
+=== Еда ===
+Start 880, Eat 880, GameOver 330/220/165: freqs=[880,880,330,220,165]
+=== Деградация ===
+AudioContext кидает исключение: игра работает, #error скрыт, канвас нарисован
+=== Итог ===
+ошибок консоли: 0, сетевых ошибок: 0
+OK: звуковые события доходят до Web Audio; слышимая проверка — вручную.

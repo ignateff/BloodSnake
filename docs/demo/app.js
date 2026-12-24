@@ -175,6 +175,98 @@ const KEY_CODES = {
   ArrowRight: 0xF703,
 }
 
+// ── Звук: короткие ретро-бипы через Web Audio API ───────────────────────────
+// Blood-wasm отдаёт звуковые события битовой маской (bit i = sound.Event i):
+// 0 Eat, 1 LevelUp, 2 GameOver, 3 Win, 4 MenuMove, 5 Start, 6 Pause, 7 Resume.
+// Тоны повторяют sound.blood (tones_for): квадратная волна 50%, атака 2 мс,
+// спад 5 мс, амплитуда 0.28; без внешних файлов, библиотек и CDN.
+const SOUND_KEYS = ['Eat', 'LevelUp', 'GameOver', 'Win', 'MenuMove', 'Start', 'Pause', 'Resume']
+const SOUND_TONES = {
+  Eat: [[880, 70]],
+  LevelUp: [[660, 70], [990, 110]],
+  GameOver: [[330, 140], [220, 140], [165, 220]],
+  Win: [[523, 100], [659, 100], [784, 100], [1047, 160]],
+  MenuMove: [[660, 35]],
+  Start: [[880, 90]],
+  Pause: [[440, 70]],
+  Resume: [[660, 70]],
+}
+const SOUND_AMPLITUDE = 0.28
+
+let audioCtx = null
+let audioBroken = false
+
+// Creates/resumes AudioContext only from a user gesture; failures silence audio.
+function unlockAudio() {
+  if (audioBroken) return
+  try {
+    if (!audioCtx) {
+      const Ctor = window.AudioContext || window.webkitAudioContext
+      if (!Ctor) { audioBroken = true; return }
+      audioCtx = new Ctor()
+    }
+    if (audioCtx.state === 'suspended' && typeof audioCtx.resume === 'function') {
+      const p = audioCtx.resume()
+      if (p && typeof p.catch === 'function') p.catch(() => {})
+    }
+  } catch (err) {
+    audioBroken = true
+    audioCtx = null
+  }
+}
+
+function scheduleTone(ctx, freq, durationMs, startAt) {
+  const osc = ctx.createOscillator()
+  const gain = ctx.createGain()
+  const dur = Math.max(durationMs, 1) / 1000
+  const end = startAt + dur
+  const attack = Math.min(dur / 4, 0.002)
+  const release = Math.min(dur / 4, 0.005)
+  osc.type = 'square'
+  osc.frequency.setValueAtTime(freq, startAt)
+  gain.gain.setValueAtTime(0, startAt)
+  gain.gain.linearRampToValueAtTime(SOUND_AMPLITUDE, startAt + attack)
+  gain.gain.setValueAtTime(SOUND_AMPLITUDE, Math.max(startAt + attack, end - release))
+  gain.gain.linearRampToValueAtTime(0, end)
+  osc.connect(gain)
+  gain.connect(ctx.destination)
+  osc.start(startAt)
+  osc.stop(end + 0.001)
+  osc.onended = () => {
+    try { osc.disconnect(); gain.disconnect() } catch {}
+  }
+}
+
+function playSoundMask(mask) {
+  if (!mask || !audioCtx || audioBroken) return
+  try {
+    if (audioCtx.state === 'suspended' && typeof audioCtx.resume === 'function') {
+      const p = audioCtx.resume()
+      if (p && typeof p.catch === 'function') p.catch(() => {})
+    }
+    const now = audioCtx.currentTime
+    let offset = 0
+    for (let i = 0; i < SOUND_KEYS.length; i++) {
+      if (!(mask & (1 << i))) continue
+      for (const [freq, ms] of SOUND_TONES[SOUND_KEYS[i]]) {
+        scheduleTone(audioCtx, freq, ms, now + offset)
+        offset += ms / 1000
+      }
+    }
+  } catch (err) {
+    // Any Web Audio failure disables sound silently; the game keeps running.
+    audioBroken = true
+    const dead = audioCtx
+    audioCtx = null
+    try { if (dead) dead.close() } catch {}
+  }
+}
+
+function drainSoundEvents() {
+  if (!ui || typeof ui.soundEvents !== 'function') return 0
+  try { return ui.soundEvents() >>> 0 } catch (err) { return 0 }
+}
+
 let ui = null, raf = 0, timer = 0, stopped = true, generation = 0
 
 function cancelTimers() {
@@ -221,6 +313,7 @@ function send(kind = 0, mods = 0, a = 0, b = 0, now = performance.now()) {
     showError(err)
     return
   }
+  playSoundMask(drainSoundEvents())
   cancelTimers()
   if (frame.quit) {
     stopped = true
@@ -246,10 +339,14 @@ window.addEventListener('keydown', e => {
   const code = e.key.length === 1 ? e.key.codePointAt(0) : KEY_CODES[e.key]
   if (code === undefined) return
   e.preventDefault()
-  if (!e.repeat) send(EV.key, e.shiftKey ? 2 : 0, code)
+  if (!e.repeat) {
+    unlockAudio()
+    send(EV.key, e.shiftKey ? 2 : 0, code)
+  }
 })
 
 surface.addEventListener('pointerdown', () => {
+  unlockAudio()
   surface.focus({ preventScroll: true })
 })
 surface.addEventListener('focus', () => setHint(HINT_ACTIVE))
